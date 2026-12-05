@@ -42,7 +42,7 @@ Two app targets share one set of sources. Only the development target declares t
 To set it up in Xcode:
 
 1. Select the `MyApp` target and choose **Edit ▸ Duplicate**, then **Duplicate Only**. Rename the copy to `MyAppDev` and change its bundle identifier to `com.example.myapp.dev`.
-2. Choose **File ▸ Add Package Dependencies…**, add the `iOSparkle` package (its repository URL is in the project's `README.md`), and under **Add to Target** select `MyAppDev` only.
+2. Choose **File ▸ Add Package Dependencies…**, add the `iOSparkle` package (`https://github.com/justinyanme/iOSparkle.git`), and under **Add to Target** select `MyAppDev` only.
 3. In the build settings of `MyAppDev`, set **Swift Active Compilation Conditions** to `$(inherited) IOSPARKLE_ENABLED` for **both** `Debug` and `Release`. Leave `MyApp` untouched.
 
 `MyAppDev` is a normal app target: give it its own icon and display name so both apps are distinguishable on a device.
@@ -57,18 +57,21 @@ When a second target is not an option, keep one target and add a configuration f
 
 | Setting | `Debug` | `DevOTA` | `Release` |
 | --- | --- | --- | --- |
-| `SWIFT_ACTIVE_COMPILATION_CONDITIONS` | `$(inherited) IOSPARKLE_ENABLED` | `IOSPARKLE_ENABLED` | *(must not contain `IOSPARKLE_ENABLED`)* |
-| `PRODUCT_BUNDLE_IDENTIFIER` | `com.example.myapp` | `com.example.myapp.dev` | `com.example.myapp` |
+| `SWIFT_ACTIVE_COMPILATION_CONDITIONS` | `$(inherited) DEBUG IOSPARKLE_ENABLED` | `IOSPARKLE_ENABLED` | *(must not contain `IOSPARKLE_ENABLED`)* |
+| `PRODUCT_BUNDLE_IDENTIFIER` | `com.example.myapp.dev` | `com.example.myapp.dev` | `com.example.myapp` |
 | `EXCLUDED_SOURCE_FILE_NAMES` | — | — | `iOSparkle.o` |
 
 In Xcode's conditional notation:
 
 ```text
-SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]   = $(inherited) IOSPARKLE_ENABLED
+SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=Debug]   = $(inherited) DEBUG IOSPARKLE_ENABLED
 SWIFT_ACTIVE_COMPILATION_CONDITIONS[config=DevOTA]  = IOSPARKLE_ENABLED
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug]             = com.example.myapp.dev
 PRODUCT_BUNDLE_IDENTIFIER[config=DevOTA]            = com.example.myapp.dev
 EXCLUDED_SOURCE_FILE_NAMES[config=Release]          = iOSparkle.o
 ```
+
+`Debug` links iOSparkle too, so it takes the `.dev` identifier as well: with the App Store identifier it would fetch a Feed whose `bundleId` it can never match, and it would clash with the App Store build on a device.
 
 `Release` still sees the package dependency, so the `iOSparkle` module is compiled, but the whole library is one SwiftPM target that Xcode compiles to a single object file, `iOSparkle.o`. Excluding that one file from `Release` leaves nothing to link and nothing to embed. The App Store Audit in [step 5](#5-run-the-app-store-audit-mandatory) verifies this on every archive.
 
@@ -258,22 +261,28 @@ The Channel directory, the Feed file, and the install manifest are specified in 
 
 ## 5. Run the App Store Audit (mandatory)
 
-The integration is done only when the shipping archive passes the App Store Audit. Build and archive `MyAppDev` first and `MyApp` afterwards in the same `DerivedData`. The two plain builds are what make this an honest test: `MyApp` has to link in a products directory that still holds `iOSparkle.swiftmodule` from `MyAppDev`, which is exactly the situation in which a bare `canImport` misfires. The audits then run on the archives, whose binaries are stripped and whose dSYMs are present.
+The integration is done only when the shipping archive passes the App Store Audit. Archive `MyAppDev` first and `MyApp` afterwards in the same `DerivedData`, and make both archives share one products directory. Xcode normally gives each archive its own, which would hide the `iOSparkle.swiftmodule` that `MyAppDev` leaves behind; with a shared directory, `MyApp` compiles right beside it — the situation in which a bare `canImport` misfires — and the audit still runs on a real archive, stripped and with its dSYMs. This is the same gate the repository's own CI runs.
 
 ```sh
-DD=build/DerivedData
-X="xcodebuild -project MyApp.xcodeproj -sdk iphoneos -derivedDataPath $DD CODE_SIGNING_ALLOWED=NO"
+DD="$(pwd)/build/DerivedData"                  # absolute: package build steps run from the package's own directory
+PRODUCTS="$DD/Build/Products/iphoneos"         # one products directory for both archives
+archive() {
+  xcodebuild -quiet -project MyApp.xcodeproj -scheme "$1" -configuration "$2" \
+    -destination 'generic/platform=iOS' -derivedDataPath "$DD" -archivePath "build/$1-$2.xcarchive" \
+    CONFIGURATION_BUILD_DIR="$PRODUCTS" \
+    'DWARF_DSYM_FOLDER_PATH=$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)' \
+    CODE_SIGNING_ALLOWED=NO archive
+}
 
-$X -scheme MyAppDev -configuration Release build
-$X -scheme MyApp -configuration Release build
-$X -scheme MyAppDev -configuration Release archive -archivePath build/MyAppDev.xcarchive
-$X -scheme MyApp -configuration Release archive -archivePath build/MyApp.xcarchive
+rm -rf build/*.xcarchive                       # never audit a stale artifact
+archive MyAppDev Release                       # leaves iOSparkle.swiftmodule in $PRODUCTS
+archive MyApp Release                          # must build, and stay clean, beside it
 
-iosparkle audit-appstore build/MyApp.xcarchive && echo "zero residue"
+iosparkle audit-appstore build/MyApp-Release.xcarchive && echo "zero residue"
 ```
 
-All four builds must exit `0` before anything is audited: a failed link step leaves an incomplete `.app` behind, and an audit of that leftover passes for the wrong reason. `CODE_SIGNING_ALLOWED=NO` skips signing, which the audit does not need. Audit the `.xcarchive` rather than an exported `.ipa`, so the dSYM symbol check runs too.
+Both archives must exit `0` before anything is audited: a failed link step leaves an incomplete `.app` behind, and an audit of that leftover passes for the wrong reason. `CODE_SIGNING_ALLOWED=NO` skips signing, which the audit does not need. The `DWARF_DSYM_FOLDER_PATH` line keeps each archive's dSYMs where Xcode collects them, so audit the `.xcarchive` rather than an exported `.ipa` and the symbol check runs too. In the single-target setup, archive the one scheme with `archive MyApp DevOTA` first.
 
-As a sanity check that the audit is not blind, run it on the development archive as well: `iosparkle audit-appstore build/MyAppDev.xcarchive` must **fail**.
+As a sanity check that the audit is not blind, run it on the development archive as well: `iosparkle audit-appstore build/MyAppDev-Release.xcarchive` must **fail**.
 
 Repeat this gate on every change to targets, configurations, or package dependencies. The [CLI & App Store Audit](cli-and-audit.md) chapter describes the five checks, and a ready-made workflow for coding agents is in [`skills/iosparkle-integrate`](../skills/iosparkle-integrate/SKILL.md).
