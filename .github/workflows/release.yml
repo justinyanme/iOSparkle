@@ -113,17 +113,35 @@ jobs:
             fi
           done
 
+          search_list=$(security list-keychains -d user)
+          keychain_entry='^[[:space:]]*"(.+)"[[:space:]]*$'
+          existing_keychains=()
+          while IFS= read -r entry; do
+            if [[ "$entry" =~ $keychain_entry ]]; then
+              existing_keychains+=("${BASH_REMATCH[1]}")
+            elif [[ -n "$entry" ]]; then
+              echo "::error::Could not read the current keychain search list."
+              exit 1
+            fi
+          done <<< "$search_list"
+
           umask 077
           signing_dir=$(mktemp -d "$RUNNER_TEMP/iosparkle-signing.XXXXXX")
           keychain="$signing_dir/release.keychain-db"
           cleanup() {
+            # The guarded array expansion also handles an empty list under Bash 3.2.
+            security list-keychains -d user -s ${existing_keychains[@]+"${existing_keychains[@]}"} ||
+              echo "::warning::Could not restore the user keychain search list."
             security delete-keychain "$keychain" 2>/dev/null || true
             rm -rf "$signing_dir"
           }
           trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
           keychain_password=$(openssl rand -hex 32)
           printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$signing_dir/cert.p12"
           security create-keychain -p "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" ${existing_keychains[@]+"${existing_keychains[@]}"}
           security set-keychain-settings -lut 3600 "$keychain"
           security unlock-keychain -p "$keychain_password" "$keychain"
           security import "$signing_dir/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign

@@ -18,7 +18,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-local_bin=/Users/justinyan/.agents/skills/impeccable/scripts/impeccable
+local_bin="${HOME:-}/.agents/skills/impeccable/scripts/impeccable"
 if [[ -n "${IMPECCABLE_BIN:-}" ]]; then
   detector=$(command -v "$IMPECCABLE_BIN")
 elif [[ -x "$local_bin" ]]; then
