@@ -1,0 +1,69 @@
+<main>
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-copy">
+      <h1 id="hero-title">Self-updates for iOS dev builds.</h1>
+      <p class="hero-subtitle">Publish four static files from CI to update dev builds in-app with zero App Store residue.</p>
+      <div class="hero-actions">
+        <div class="prompt-bar">
+          <code>Read <a href="./llms.txt" data-agent-index>/llms.txt</a> and set up iOSparkle.</code>
+          <button class="button primary" type="button" data-copy="prompt">
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+            <span>Copy for Agent</span>
+          </button>
+        </div>
+        <a class="button" href="./docs/quickstart/">Read Docs <span aria-hidden="true">→</span></a>
+      </div>
+    </div>
+    <figure class="phone" role="img" aria-label="MyApp Dev update alert for version 1.4.0, with Later and Update actions">
+      <div class="phone-status" aria-hidden="true">
+        <span>9:41</span>
+        <svg viewBox="0 0 38 12" width="38" height="12" aria-hidden="true" fill="currentColor">
+          <path d="M1 8h2v3H1zm4-2h2v5H5zm4-2h2v7H9zm4-2h2v9h-2z"/>
+          <rect x="20" y="2" width="15" height="8" rx="2" fill="none" stroke="currentColor"/>
+          <rect x="22" y="4" width="11" height="4" rx="1"/><path d="M36 4h1v4h-1z"/>
+        </svg>
+      </div>
+      <p class="phone-installed" aria-hidden="true">MyApp Dev · Installed 1.3.9 (117)</p>
+      <div class="update-alert" aria-hidden="true">
+        <div class="alert-copy">
+          <p>MyApp Dev Update Available</p>
+          <code>1.4.0 (118) · 79806e2 · 24.4 MB</code>
+        </div>
+        <div class="alert-actions"><span>Later</span><strong>Update</strong></div>
+      </div>
+    </figure>
+  </section>
+
+  <div class="overview">
+    <section aria-labelledby="host-app">
+      <h2 id="host-app">Three lines in your Host App.</h2>
+      <p>Use an explicit build flag so only development builds check your Channel.</p>
+      <ol class="setup-list">
+        <li><code>IOSparkleUpdater(channelURL: channelURL)</code></li>
+        <li><code>.iOSparkleUpdater(updater)</code></li>
+        <li><code>IOSparkleDebugSection(updater: updater)</code></li>
+      </ol>
+      <a href="./docs/quickstart/#3-wire-it-up">Wire it up in SwiftUI or UIKit</a>
+    </section>
+
+    <section aria-labelledby="channel">
+      <h2 id="channel">Four static files on your Channel.</h2>
+      <p>Publish them to any static HTTPS host.</p>
+      <dl class="channel-files">
+        <div><dt><code>feed.json</code></dt><dd>Current build and release notes</dd></div>
+        <div><dt><code>manifest.plist</code></dt><dd>Install instructions for iOS</dd></div>
+        <div><dt><code>app-&lt;build&gt;.ipa</code></dt><dd>Signed development build</dd></div>
+        <div><dt><code>index.html</code></dt><dd>First-time install page</dd></div>
+      </dl>
+      <a href="./docs/channel-and-feed-spec/">Read the Channel spec</a>
+    </section>
+
+    <section aria-labelledby="app-store-audit">
+      <h2 id="app-store-audit">Zero bytes in the App Store.</h2>
+      <p>Run the App Store Audit on each shipping archive before you upload it.</p>
+      <pre><code>iosparkle audit-appstore MyApp.xcarchive
+<span class="syntax-comment">App Store Audit passed · exit 0</span></code></pre>
+      <a href="./docs/cli-and-audit/#iosparkle-audit-appstore">See the five audit checks</a>
+    </section>
+  </div>
+</main>

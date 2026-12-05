@@ -1,0 +1,8 @@
+{
+  "name": "iosparkle",
+  "compatibility_date": "2026-01-01",
+  "assets": {
+    "directory": "./public",
+    "html_handling": "auto-trailing-slash"
+  }
+}

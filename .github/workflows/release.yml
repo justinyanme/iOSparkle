@@ -1,0 +1,225 @@
+# Required signing secrets
+#   MACOS_CERT_P12_BASE64   Base64 PKCS#12 with a Developer ID Application certificate and its private key
+#   MACOS_CERT_PASSWORD     Password for the PKCS#12
+#   APPLE_TEAM_ID           Developer team that owns the signing identity
+#   NOTARY_APPLE_ID         Apple Account email authorized to notarize for that team
+#   NOTARY_APPLE_PASSWORD   App-specific password for the Apple Account
+#
+# A manual run validates the current ref or the supplied existing v* tag.
+# unsigned_dry_run permits a local-style build from a branch without credentials.
+# Only tag pushes publish a release and deploy Pages.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to validate (defaults to the selected ref)
+        type: string
+        required: false
+      unsigned_dry_run:
+        description: Build from a branch without signing or notarizing
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      deploy_pages: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - name: Resolve release ref
+        id: ref
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+          UNSIGNED_DRY_RUN: ${{ inputs.unsigned_dry_run }}
+        run: |
+          set -euo pipefail
+          ref=$GITHUB_REF
+          checkout=$GITHUB_SHA
+          if [[ -n "$REQUESTED_TAG" ]]; then
+            ref="refs/tags/$REQUESTED_TAG"
+            if [[ "$REQUESTED_TAG" != v* ]] || ! git check-ref-format "$ref"; then
+              echo "::error::The tag input must be an existing v* tag."
+              exit 1
+            fi
+            checkout=$ref
+          fi
+          if [[ "$UNSIGNED_DRY_RUN" == true ]] &&
+             [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$GITHUB_REF" != refs/heads/* || "$ref" != refs/heads/* ]]; then
+            echo "::error::An unsigned dry run requires a branch and an empty tag input."
+            exit 1
+          fi
+          echo "checkout=$checkout" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.ref.outputs.checkout }}
+          persist-credentials: false
+
+      - name: Test Swift packages and build the site
+        run: |
+          swift test
+          swift test --package-path cli
+          python3 site/build.py
+
+      - name: Build universal CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_args=(-c release --package-path cli --arch arm64 --arch x86_64)
+          swift build "${build_args[@]}"
+          bin_dir=$(swift build "${build_args[@]}" --show-bin-path)
+          mkdir -p "$RUNNER_TEMP/iosparkle-release"
+          install -m 755 "$bin_dir/iosparkle" "$RUNNER_TEMP/iosparkle-release/iosparkle"
+          binary="$RUNNER_TEMP/iosparkle-release/iosparkle"
+          architectures=$(lipo -archs "$binary")
+          echo "CLI architectures: $architectures"
+          for arch in arm64 x86_64; do
+            if [[ " $architectures " != *" $arch "* ]]; then
+              echo "::error::The release CLI is missing the $arch slice."
+              exit 1
+            fi
+          done
+
+      - name: Sign, notarize, and assess the CLI
+        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.unsigned_dry_run }}
+        shell: bash
+        env:
+          MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_APPLE_PASSWORD: ${{ secrets.NOTARY_APPLE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for secret in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD APPLE_TEAM_ID NOTARY_APPLE_ID NOTARY_APPLE_PASSWORD; do
+            if [[ -z "${!secret}" ]]; then
+              echo "::error::Missing signing secret $secret."
+              exit 1
+            fi
+          done
+
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/iosparkle-signing.XXXXXX")
+          keychain="$signing_dir/release.keychain-db"
+          cleanup() {
+            security delete-keychain "$keychain" 2>/dev/null || true
+            rm -rf "$signing_dir"
+          }
+          trap cleanup EXIT
+          keychain_password=$(openssl rand -hex 32)
+          printf '%s' "$MACOS_CERT_P12_BASE64" | base64 --decode > "$signing_dir/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$signing_dir/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk -v team="$APPLE_TEAM_ID" '
+            index($0, "\"Developer ID Application: ") && index($0, "(" team ")\"") { print $2; exit }
+          ')
+          if [[ -z "$identity" ]]; then
+            echo "::error::No valid Developer ID Application identity for APPLE_TEAM_ID."
+            exit 1
+          fi
+
+          binary="$RUNNER_TEMP/iosparkle-release/iosparkle"
+          codesign --force --options runtime --timestamp --identifier dev.iosparkle.cli \
+            --keychain "$keychain" --sign "$identity" "$binary"
+          codesign --verify --strict --all-architectures --verbose=2 "$binary"
+          ditto -c -k "$binary" "$signing_dir/iosparkle.zip"
+          notary_args=(--apple-id "$NOTARY_APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$NOTARY_APPLE_PASSWORD")
+          if ! xcrun notarytool submit "$signing_dir/iosparkle.zip" "${notary_args[@]}" \
+              --wait --output-format json > "$signing_dir/notary.json"; then
+            cat "$signing_dir/notary.json"
+            exit 1
+          fi
+          if ! jq -e '.status == "Accepted"' "$signing_dir/notary.json"; then
+            submission=$(jq -r '.id // empty' "$signing_dir/notary.json")
+            if [[ -n "$submission" ]]; then
+              xcrun notarytool log "$submission" "${notary_args[@]}"
+            fi
+            exit 1
+          fi
+
+          # A standalone Mach-O uses Apple's online ticket lookup.
+          codesign --verify --strict --all-architectures --verbose=2 --check-notarization \
+            -R='anchor apple generic and notarized' "$binary"
+
+      - name: Package CLI and checksum
+        shell: bash
+        working-directory: ${{ runner.temp }}/iosparkle-release
+        run: |
+          set -euo pipefail
+          tar -czf iosparkle-macos-universal.tar.gz iosparkle
+          shasum -a 256 iosparkle-macos-universal.tar.gz > SHA256SUMS
+          shasum -a 256 --check SHA256SUMS
+
+      - name: Check whether Pages uses GitHub Actions
+        id: pages
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if build_type=$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>"$RUNNER_TEMP/pages-error"); then
+            if [[ "$build_type" == workflow ]]; then
+              echo "enabled=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "GitHub Pages source is set to $build_type. Select GitHub Actions to deploy on tags."
+          elif grep -Fq '(HTTP 404)' "$RUNNER_TEMP/pages-error"; then
+            echo "GitHub Pages is disabled."
+          else
+            cat "$RUNNER_TEMP/pages-error" >&2
+            exit 1
+          fi
+          echo "enabled=false" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Pages artifact
+        if: steps.pages.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/public/
+          include-hidden-files: true
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_dir="$RUNNER_TEMP/iosparkle-release"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            "$release_dir/iosparkle-macos-universal.tar.gz" "$release_dir/SHA256SUMS"
+
+  pages:
+    name: Deploy GitHub Pages
+    if: needs.release.outputs.deploy_pages == 'true'
+    needs: release
+    runs-on: macos-26
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
