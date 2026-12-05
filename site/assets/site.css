@@ -38,6 +38,24 @@
   --wash-neutral: #32323660;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --ground: #111113;
+    --surface: #1c1c1f;
+    --ink: #ededef;
+    --muted: #a2a2a8;
+    --amber: #f1c177;
+    --terminal: #161618;
+    --phone-screen: #18181b;
+    --phone-rim: #080809;
+    --phone-edge: #4b4b50;
+    --wash-cool: #23262d85;
+    --wash-warm: #29262475;
+    --wash-neutral: #32323660;
+  }
+}
+
 * { box-sizing: border-box; }
 
 html {
@@ -146,6 +164,11 @@ h1, h2, h3, h4 {
 
 .sun, [data-theme="dark"] .moon { display: none; }
 [data-theme="dark"] .sun { display: block; }
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .moon { display: none; }
+  :root:not([data-theme="light"]) .sun { display: block; }
+}
 
 .nav-docs:hover,
 .nav-docs[aria-current],

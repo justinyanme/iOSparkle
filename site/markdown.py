@@ -21,14 +21,31 @@ TABLE_DIVIDER = re.compile(r":?-{3,}:?")
 TABLE_PIPE = re.compile(r"(?<!\\)\|")
 
 KEYWORDS = (
-    r"\b(?:import|from|export|let|const|var|func|function|def|async|await|"
-    r"public|private|static|struct|enum|interface|class|case|switch|if|else|"
-    r"guard|for|in|return|throw|try|nil|null|true|false)\b"
+    "import from export let const var func function def async await "
+    "public private static struct enum interface class case switch if else "
+    "guard for in return throw try nil null true false"
+).split()
+KEYWORD_PATTERN = "(?:" + "|".join(KEYWORDS) + ")"
+QUOTED_STRINGS = r""""(?:[^"\\\n]|\\[^\n])*"|'(?:[^'\\\n]|\\[^\n])*'"""
+TRIPLE_DOUBLE = r'"""(?:\\[\s\S]|(?!""")[^\\])*"""'
+TRIPLE_SINGLE = r"'''(?:\\[\s\S]|(?!''')[^\\])*'''"
+TEMPLATE = r"`(?:[^`\\]|\\[\s\S])*`"
+JS_REGEXP = re.compile(r"/(?![/*])(?:\\[^\n]|\[(?:\\[^\n]|[^\]\\\n])*\]|[^/\\[\n])+/[dgimsuvy]*")
+JS_TOKENS = re.compile(
+    rf"(?P<literal>{QUOTED_STRINGS}|{TEMPLATE})"
+    r"|(?P<comment>//[^\n]*|/\*[\s\S]*?\*/)"
+    r"|(?P<word>[\w$]+)|(?P<operator>=>|\+\+|--|\S)"
 )
-STRINGS = r""""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"""
+JS_REGEXP_PREFIX = {
+    "(", "[", "{", "=", "=>", ":", ",", ";", "?", "!", "~", "&", "|", "^",
+    "+", "-", "*", "/", "%", "<", ">",
+    "return", "throw", "case", "yield", "await", "typeof", "void", "delete",
+    "in", "of", "instanceof",
+}
+PATH_LANGUAGES = {"sh", "bash", "nginx", "caddyfile"}
 COMMENT_PREFIX = {
-    "swift": "//", "ts": "//", "js": "//",
-    "sh": "#", "bash": "#", "python": "#", "yaml": "#", "nginx": "#",
+    "swift": "//", "sh": "#", "bash": "#", "python": "#", "yaml": "#",
+    "nginx": "#", "caddyfile": "#",
 }
 
 
@@ -59,24 +76,62 @@ def inline(source, link):
     return "".join(parts)
 
 
-def code_block(source, language=""):
+def javascript_tokens(source):
+    index = 0
+    expects_expression = True
+    while token := JS_TOKENS.search(source, index):
+        index = token.end()
+        kind = token.lastgroup
+        if kind == "comment":
+            yield kind, token
+            continue
+        # A slash starts a regular expression where an operand is expected.
+        if token[0] == "/" and expects_expression and (regexp := JS_REGEXP.match(source, token.start())):
+            yield "literal", regexp
+            index = regexp.end()
+            expects_expression = False
+            continue
+        if kind == "literal":
+            yield kind, token
+        elif kind == "word" and token[0] in KEYWORDS:
+            yield "keyword", token
+        expects_expression = token[0] in JS_REGEXP_PREFIX
+
+
+def syntax_tokens(source, language):
+    if language in {"js", "ts"}:
+        yield from javascript_tokens(source)
+        return
     if language in {"", "text"}:
-        content = escape(source)
-    else:
-        prefix = COMMENT_PREFIX.get(language)
-        comment = re.escape(prefix) + r"[^\n]*" if prefix else r"(?!)"
-        keyword = rf"{KEYWORDS}|#(?:if|else|endif)\b" if language == "swift" else KEYWORDS
-        syntax = re.compile(
-            rf"(?P<literal>{STRINGS})|(?P<comment>{comment})|(?P<keyword>{keyword})"
-        )
-        parts = []
-        end = 0
-        for token in syntax.finditer(source):
-            parts.append(escape(source[end:token.start()]))
-            parts.append(f'<span class="syntax-{token.lastgroup}">{escape(token[0])}</span>')
-            end = token.end()
-        parts.append(escape(source[end:]))
-        content = "".join(parts)
+        return
+
+    literal = QUOTED_STRINGS
+    if language in {"swift", "python"}:
+        literal = f"{TRIPLE_DOUBLE}|{literal}"
+    if language == "python":
+        literal = f"{TRIPLE_SINGLE}|{literal}"
+
+    keyword = rf"\b{KEYWORD_PATTERN}\b"
+    if language in PATH_LANGUAGES:
+        keyword = rf"(?<![\w/.-]){KEYWORD_PATTERN}(?![\w/.-])"
+    if language == "swift":
+        keyword = rf"{keyword}|#(?:if|else|endif)\b"
+    prefix = COMMENT_PREFIX.get(language)
+    comment = re.escape(prefix) + r"[^\n]*" if prefix else r"(?!)"
+    syntax = re.compile(rf"(?P<literal>{literal})|(?P<comment>{comment})|(?P<keyword>{keyword})")
+    for token in syntax.finditer(source):
+        yield token.lastgroup, token
+
+
+def code_block(source, language=""):
+    parts = []
+    end = 0
+    for kind, token in syntax_tokens(source, language):
+        parts.append(escape(source[end:token.start()]))
+        parts.append(f'<span class="syntax-{kind}">{escape(token[0])}</span>')
+        end = token.end()
+    parts.append(escape(source[end:]))
+    content = "".join(parts)
     label = f' class="language-{escape(language)}"' if language else ""
     return f"<pre><code{label}>{content}</code></pre>"
 

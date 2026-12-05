@@ -1,5 +1,6 @@
 """Check the built site under both supported hosting paths."""
 
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 import re
@@ -18,6 +19,10 @@ MIRRORS.update({
     "LICENSE": "LICENSE",
     "TRADEMARKS.md": "TRADEMARKS.md",
 })
+SOURCE_FENCE = re.compile(r"( *)(`{3,}|~{3,})[ \t]*([\w+-]*)[ \t]*")
+RENDERED_CODE = re.compile(r'<pre><code(?: class="language-([\w+-]+)")?>(.*?)</code></pre>', re.S)
+HIGHLIGHT_SPAN = re.compile(r'<span class="syntax-(\w+)">([^<]*)</span>')
+HTML_TAG = re.compile(r"<[^>]+>")
 
 
 class Page(HTMLParser):
@@ -62,6 +67,57 @@ def check_links(mount, pages, index_links):
     print(f"{mount} {count} local links resolved")
 
 
+def fenced_examples(markdown):
+    lines = iter(markdown.splitlines(keepends=True))
+    for line in lines:
+        opening = SOURCE_FENCE.fullmatch(line.rstrip("\n"))
+        if not opening:
+            continue
+        indent, fence, language = opening.groups()
+        closing = re.compile(rf" *{fence[0]}{{{len(fence)},}}[ \t]*\n?")
+        code = []
+        for line in lines:
+            if closing.fullmatch(line):
+                break
+            code.append(line.removeprefix(indent))
+        yield language, "".join(code)
+
+
+def check_code_examples():
+    count = 0
+    for slug in CHAPTERS:
+        canonical = (SITE.parent / "docs" / f"{slug}.md").read_text(encoding="utf-8")
+        expected = list(fenced_examples(canonical))
+        rendered = (PUBLIC / "docs" / slug / "index.html").read_text(encoding="utf-8")
+        blocks = RENDERED_CODE.findall(rendered)
+        if len(expected) != len(blocks):
+            raise ValueError(f"{slug}: expected {len(expected)} code blocks, found {len(blocks)}")
+        for number, ((language, source), (rendered_language, html)) in enumerate(zip(expected, blocks), 1):
+            label = f"{slug} code block {number}"
+            if rendered_language != language or unescape(HTML_TAG.sub("", html)) != source:
+                raise ValueError(f"{label} differs from its canonical fence")
+
+            if language in {"js", "ts"}:
+                literals = [unescape(value) for kind, value in HIGHLIGHT_SPAN.findall(html)
+                            if kind == "literal"]
+                for literal in literals:
+                    if "\n" in literal and not (literal.startswith("`") and literal.endswith("`")):
+                        raise ValueError(f"{label}: a quoted string swallows multiple lines")
+                    if re.search(r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+\w+\(", literal):
+                        raise ValueError(f"{label}: a literal swallows a function declaration")
+                template = re.search(r"`itms-services://[^`]+`", source)
+                if template and template[0] not in literals:
+                    raise ValueError(f"{label}: the itms-services template is split across tokens")
+                worker_regex = """/[&<>"']/g"""
+                if worker_regex in source and worker_regex not in literals:
+                    raise ValueError(f"{label}: the Worker regex is split across tokens")
+            if language in {"sh", "bash", "nginx", "caddyfile"}:
+                if re.search(r'/<span class="syntax-keyword">', html):
+                    raise ValueError(f"{label}: a path segment is highlighted as a keyword")
+        count += len(blocks)
+    print(f"{count} rendered code blocks match canonical text across {len(CHAPTERS)} chapters. Highlighting checks passed.")
+
+
 def main():
     required = {
         ".nojekyll", "index.html", "docs/index.html", "llms.txt", "llms-full.txt",
@@ -88,6 +144,7 @@ def main():
     if set(index_links) != targets:
         raise ValueError("llms.txt must link the six chapters, both agent resources, and the full text")
     print(f"{len(required)} expected files present. Raw mirrors match their sources.")
+    check_code_examples()
     for mount in ("/", "/iOSparkle/"):
         check_links(mount, pages, index_links)
 
