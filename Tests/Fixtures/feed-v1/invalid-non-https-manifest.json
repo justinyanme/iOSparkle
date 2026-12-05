@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "bundleId": "com.example.myapp.dev",
+  "version": "1.4.0",
+  "build": 118,
+  "manifestURL": "http://ota.example.com/my-app-dev/manifest.plist"
+}

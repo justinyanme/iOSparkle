@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "bundleId": "com.example.myapp.dev",
+  "version": "1.4.0",
+  "build": 118,
+  "manifestURL": "https://ota.example.com/my-app-dev/manifest.plist",
+  "publishedAt": "2026-12-05T09:30:00.125Z",
+  "commit": "79806e2e",
+  "minimumOSVersion": "17.0",
+  "releaseNotes": "Plain-text summary",
+  "sizeBytes": 25629710,
+  "sha256": "350930f5c6afe8738841fef0da90d968309033bcb5fb7e584bb96620e5df5a48",
+  "futureHint": "ignored"
+}
