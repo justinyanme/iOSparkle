@@ -5,6 +5,101 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct UpdaterInstallTests {
+    @Test func restorationPrefersTheDelegateAndPreservesStoredActivityWithoutAReplacement() {
+        struct Scene {
+            let delegateActivity: NSUserActivity?
+            let userActivity: NSUserActivity?
+        }
+
+        let existing = NSUserActivity(activityType: "example.existing")
+        let delegate = NSUserActivity(activityType: "example.delegate")
+        let user = NSUserActivity(activityType: "example.user")
+        var stored = existing
+        var writes = 0
+
+        func saveActivity(from scene: Scene?) {
+            Updater.Environment.SceneLifecycle.saveRestorationActivity(
+                from: scene, delegateActivity: \.delegateActivity, userActivity: \.userActivity,
+                save: {
+                    stored = $0
+                    writes += 1
+                }
+            )
+        }
+
+        saveActivity(from: nil)
+        saveActivity(from: Scene(delegateActivity: nil, userActivity: nil))
+        #expect(stored === existing)
+        #expect(writes == 0)
+
+        saveActivity(from: Scene(delegateActivity: delegate, userActivity: user))
+        #expect(stored === delegate)
+        #expect(writes == 1)
+
+        saveActivity(from: Scene(delegateActivity: nil, userActivity: user))
+        #expect(stored === user)
+        #expect(writes == 2)
+    }
+
+    @Test(arguments: [117, 118])
+    func installsThePreviouslyCheckedReleaseDuringAnAutomaticRecheck(build: Int) async throws {
+        let harness = UpdaterHarness()
+        harness.data = UpdaterHarness.feed(build: build)
+        let updater = harness.makeUpdater(.init(customUpdatePresenter: { _, _ in
+            Issue.record("An obsolete recheck tried to present an update")
+        }))
+        let release = try #require(await updater.refreshNow())
+        let previousState = updater.state
+        let checkStarted = Gate()
+        let resumeCheck = Gate()
+        let checkReturned = Gate()
+        harness.fetch = { request in
+            checkStarted.open()
+            await resumeCheck.wait()
+            #expect(Task.isCancelled)
+            checkReturned.open()
+            return (UpdaterHarness.feed(build: 119), UpdaterHarness.response(to: request))
+        }
+
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        await checkStarted.wait()
+        #expect(updater.state == .checking)
+        #expect(await updater.installUpdate())
+        #expect(updater.state == previousState)
+        #expect(harness.openedURLs.map(\.absoluteString) == [ITMSURLBuilder.installURL(for: release.manifestURL.absoluteString)])
+        #expect(harness.events == ["open", "restore", "exit:0"])
+        resumeCheck.open()
+        await checkReturned.wait()
+    }
+
+    @Test func activationWhileTheInstallHookRunsSkipsAutomaticChecksAndPresentation() async throws {
+        let harness = UpdaterHarness()
+        let hookStarted = Gate()
+        let releaseHook = Gate()
+        var presentations = 0
+        let updater = harness.makeUpdater(.init(
+            customUpdatePresenter: { _, _ in presentations += 1 },
+            beforeExitForInstall: {
+                hookStarted.open()
+                await releaseHook.wait()
+            }
+        ))
+        let release = try #require(await updater.refreshNow())
+        updater.startAutomaticChecks()
+        let install = Task { await updater.installUpdate() }
+        await hookStarted.wait()
+
+        harness.observer?(.activated)
+        #expect(updater.state == .updateAvailable(release, .installable))
+        await waitForCheck(updater)
+        #expect(harness.requests.count == 1)
+        #expect(presentations == 0)
+        releaseHook.open()
+        #expect(await install.value)
+        #expect(harness.events == ["open", "restore", "exit:0"])
+    }
+
     @Test func refusedSystemOpenHasNoRestorationHookOrExitAndCanBeRetried() async throws {
         let harness = UpdaterHarness()
         harness.opener = { _ in false }

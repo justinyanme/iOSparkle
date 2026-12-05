@@ -30,7 +30,7 @@ public final class IOSparkleUpdater: ObservableObject {
         case unavailable
     }
 
-    public struct Configuration {
+    public struct Configuration: Sendable {
         public var throttleInterval: Duration
         public var requestTimeout: TimeInterval
         public var feedHeaders: (@Sendable () async -> [String: String])?
@@ -148,6 +148,9 @@ public final class IOSparkleUpdater: ObservableObject {
                 self?.cancelCheck()
             }
         }
+        if environment.sceneLifecycle.hasActiveWindowScene() {
+            checkOnActivation()
+        }
     }
 
     public func stopAutomaticChecks() {
@@ -161,8 +164,7 @@ public final class IOSparkleUpdater: ObservableObject {
     /// Refreshes the Feed immediately without invoking automatic presentation.
     @discardableResult
     public func refreshNow() async -> Release? {
-        guard !Task.isCancelled else { return nil }
-        let (id, result) = beginCheck(isAutomatic: false)
+        guard !Task.isCancelled, let (id, result) = beginCheck(isAutomatic: false) else { return nil }
         var iterator = result.makeAsyncIterator()
         let release = await iterator.next()
         if Task.isCancelled {
@@ -196,20 +198,22 @@ public final class IOSparkleUpdater: ObservableObject {
 
     @discardableResult
     public func installUpdate() async -> Bool {
+        guard !isInstalling else { return false }
         let release: Release
-        switch state {
+        switch activeCheck?.previousState ?? state {
         case let .updateAvailable(current, .installable), let .upToDate(.some(current), .installable):
             release = current
         default:
             return false
         }
 
-        guard !isInstalling, Self.isHTTPS(release.manifestURL),
+        guard Self.isHTTPS(release.manifestURL),
               let installURL = URL(string: ITMSURLBuilder.installURL(for: release.manifestURL.absoluteString))
         else { return false }
 
         isInstalling = true
         defer { isInstalling = false }
+        cancelCheck()
         guard await environment.urlOpener(installURL) else { return false }
 
         environment.sceneLifecycle.saveRestorationActivities()
@@ -222,14 +226,15 @@ public final class IOSparkleUpdater: ObservableObject {
 
     @discardableResult
     public func openChannelPage() async -> Bool {
-        await environment.urlOpener(channelURL)
+        guard Self.isHTTPS(channelURL) else { return false }
+        return await environment.urlOpener(channelURL)
     }
 
     private func checkOnActivation() {
         let runtime = environment.runtimeEnvironment
-        guard !runtime.isSimulator, !runtime.isRunningTests,
+        guard !isInstalling, !runtime.isSimulator,
               !runtime.isDebugBuild || configuration.allowsAutomaticChecksInDebugBuilds,
-              activeCheck == nil
+              activeCheck == nil, !runtime.isRunningTests()
         else { return }
 
         let now = environment.clock.now()
@@ -240,7 +245,11 @@ public final class IOSparkleUpdater: ObservableObject {
         _ = beginCheck(isAutomatic: true)
     }
 
-    private func beginCheck(isAutomatic: Bool) -> (UUID, AsyncStream<Release>) {
+    private func beginCheck(isAutomatic: Bool) -> (UUID, AsyncStream<Release>)? {
+        guard Self.isHTTPS(channelURL) else {
+            state = .unavailable
+            return nil
+        }
         let previousState = activeCheck?.previousState ?? state
         activeCheck?.cancel()
 
@@ -284,7 +293,9 @@ public final class IOSparkleUpdater: ObservableObject {
     }
 
     private func presentAutomaticUpdate(_ release: Release) {
-        guard dismissedBuild != release.build, configuration.isBusy?() != true else { return }
+        guard !isInstalling, !environment.runtimeEnvironment.isRunningTests(),
+              dismissedBuild != release.build, configuration.isBusy?() != true
+        else { return }
         if let customPresenter = configuration.customUpdatePresenter {
             customPresenter(release, self)
         } else if configuration.presentsAutomaticAlert {
@@ -310,7 +321,8 @@ public final class IOSparkleUpdater: ObservableObject {
             try Task.checkCancellation()
             let (data, response) = try await fetcher(request)
             try Task.checkCancellation()
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+            guard let response = response as? HTTPURLResponse, response.statusCode == 200 else { return nil }
+            if let finalURL = response.url, !isHTTPS(finalURL) { return nil }
             let feed = try Feed.decode(from: data)
             guard let localBundleId, !localBundleId.isEmpty, feed.bundleId == localBundleId,
                   let manifestURL = feed.resolvedManifestURL(relativeTo: channelURL), isHTTPS(manifestURL)
@@ -326,7 +338,7 @@ public final class IOSparkleUpdater: ObservableObject {
         }
     }
 
-    private static func isHTTPS(_ url: URL) -> Bool {
+    nonisolated static func isHTTPS(_ url: URL) -> Bool {
         url.scheme?.lowercased() == "https" && url.host?.isEmpty == false
     }
 
