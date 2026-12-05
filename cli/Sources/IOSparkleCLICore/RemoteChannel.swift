@@ -3,25 +3,30 @@ import Foundation
 struct SSHDestination {
     let host: String
     let path: String
+    let parent: String
+    let name: String
     let port: Int?
 
     var description: String { "\(host):\(path)" }
-    var name: String { String(path.split(separator: "/").last ?? "") }
-    var parent: String { String(path.dropLast(name.count + 1)) + "/" }
 
     init(_ target: String, port: String?) throws {
-        guard let separator = target.range(of: ":/") else {
+        // POSIX paths use the slash byte even when a combining mark follows it.
+        let bytes = target.utf8
+        guard let pathStart = bytes.firstIndex(of: 0x2F), pathStart != bytes.startIndex,
+              bytes[bytes.index(before: pathStart)] == 0x3A else {
             throw UsageError("--ssh requires [user@]host:/remote/dir.")
         }
-        let host = String(target[..<separator.lowerBound])
-        let components = target[separator.lowerBound...].dropFirst().split(separator: "/")
+        let host = String(decoding: bytes[..<bytes.index(before: pathStart)], as: UTF8.self)
+        let components = bytes[pathStart...].split(separator: 0x2F).map { String(decoding: $0, as: UTF8.self) }
         guard !host.hasPrefix("-"),
               host.wholeMatch(of: #/(?:[A-Za-z0-9_.-]+@)?(?:[A-Za-z0-9_.-]+|\[[0-9a-fA-F:]+\])/#) != nil,
-              !components.isEmpty, !components.contains("."), !components.contains(".."),
-              !target.contains(where: { $0.isNewline || $0 == "\0" })
+              let name = components.last, !components.contains("."), !components.contains(".."),
+              !target.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) || $0.value == 0 })
         else { throw UsageError("--ssh requires [user@]host:/remote/dir with an absolute Channel directory.") }
         self.host = host
-        path = "/" + components.joined(separator: "/")
+        self.name = name
+        parent = "/" + components.dropLast().map { $0 + "/" }.joined()
+        path = parent + name
         if let port {
             guard let value = Int(port), (1...65535).contains(value) else {
                 throw UsageError("--ssh-port must be between 1 and 65535.")
@@ -145,9 +150,13 @@ struct RemoteChannel {
         let retained = artifacts.retainedIPAs(from: names, keepBuilds: keepBuilds)
 
         try transport.upload(upload, to: stage)
-        let links = retained.map { "ln \"$target\"/\(shellQuote($0)) \"$stage\"/\(shellQuote($0))" }.joined(separator: "\n")
+        let transfers = retained.map { filename in
+            let source = "\"$target\"/\(shellQuote(filename))"
+            let staged = "\"$stage\"/\(shellQuote(filename))"
+            return "ln \(source) \(staged) || cp -p \(source) \(staged)"
+        }.joined(separator: "\n")
         _ = try transport.shell(setup + "\n" + ownedLock + "\n" + """
-        \(links)
+        \(transfers)
         for entry in "$target"/* "$target"/.[!.]* "$target"/..?*; do
             [ -e "$entry" ] || [ -L "$entry" ] || continue
             filename=${entry##*/}

@@ -38,11 +38,33 @@ struct RemotePublisherTests {
                 && URL(fileURLWithPath: $0).deletingLastPathComponent().path == target.deletingLastPathComponent().path
         })
         let script = try #require(transport.scripts.last { $0.contains("ln -s") })
-        #expect(script.contains(#"ln "$target"/'app-12.ipa' "$stage"/'app-12.ipa'"#))
+        #expect(script.contains(#"ln "$target"/'app-12.ipa' "$stage"/'app-12.ipa' || cp -p "$target"/'app-12.ipa' "$stage"/'app-12.ipa'"#))
         #expect(script.contains(#"mv -f "$stage" "$release""#))
         #expect(script.contains(#"mv -f "$switch_dir/$name" "$parent""#))
         #expect(!script.contains("python"))
         #expect(!script.contains("plutil"))
+    }
+
+    @Test func sshCopiesRetainedIPAWhenHardLinkIsDenied() async throws {
+        let work = try TestDirectory()
+        let target = work.url.appendingPathComponent("channel")
+        let transport = ShellLoopback()
+        let first = try work.makeIPA(build: "1")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: first.path)
+        _ = try await publish(first, to: target, via: transport).requireSuccessJSON()
+        let retained = target.appendingPathComponent("app-1.ipa")
+        let originalInode = try inode(retained)
+        #expect(try permissions(of: retained) == 0o644)
+
+        transport.denyHardLinks = true
+        let second = try work.makeIPA(build: "2")
+        _ = try await publish(second, to: target, via: transport).requireSuccessJSON()
+
+        let copiedInode = try inode(retained)
+        #expect(copiedInode != originalInode)
+        #expect(try Data(contentsOf: retained) == Data(contentsOf: first))
+        #expect(try permissions(of: retained) == 0o644)
+        #expect(try readFeed(target).build == 2)
     }
 
     @Test func sshChecksExistingFeedAndMigratesAPlainDirectoryWithRollback() async throws {
@@ -107,6 +129,23 @@ struct RemotePublisherTests {
         #expect(throws: UsageError.self) { try SSHDestination("ota.example.com:/remote/channel", port: "65536") }
     }
 
+    @Test func splitsPOSIXSlashesEvenBeforeCombiningMarks() throws {
+        #expect(throws: UsageError.self) {
+            try SSHDestination("ota.example.com:/remote/../\u{0301}channel", port: nil)
+        }
+        #expect(throws: UsageError.self) {
+            try SSHDestination("ota.example.com:/remote/./\u{0301}channel", port: nil)
+        }
+        let target = try SSHDestination("ota.example.com:/\u{0301}remote//\u{0301}channel/", port: nil)
+        #expect(target.parent == "/\u{0301}remote/")
+        #expect(target.name == "\u{0301}channel")
+        #expect(target.path == "/\u{0301}remote/\u{0301}channel")
+
+        let direct = try SSHDestination("ota.example.com:/\u{0301}channel", port: nil)
+        #expect(direct.parent == "/")
+        #expect(direct.name == "\u{0301}channel")
+    }
+
     private func publish(
         _ ipa: URL, to target: URL, via transport: ShellLoopback, extra: [String] = []
     ) async -> CommandResult {
@@ -116,8 +155,9 @@ struct RemotePublisherTests {
         ] + extra, profileDecoder: TestProfile(), remote: transport)
     }
 
-    private func inode(_ url: URL) throws -> UInt64? {
-        try FileManager.default.attributesOfItem(atPath: url.path)[.systemFileNumber] as? UInt64
+    private func inode(_ url: URL) throws -> UInt64 {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return try #require(attributes[.systemFileNumber] as? UInt64)
     }
 }
 
@@ -127,6 +167,7 @@ private final class ShellLoopback: RemoteTransport {
     private(set) var uploadDirectories: [String] = []
     var failUpload = false
     var failSwitch = false
+    var denyHardLinks = false
 
     func shell(_ script: String) throws -> Data {
         scripts.append(script)
@@ -144,7 +185,16 @@ private final class ShellLoopback: RemoteTransport {
         }
 
         """
-        return try runProcess("/bin/sh", ["-c", (failSwitch ? failure : "") + script], label: "Loopback SSH")
+        let hardLinkDenial = """
+        ln() {
+            if [ "$1" = '-s' ]; then command ln "$@"; return; fi
+            printf '%s\n' 'simulated hard-link denial' >&2
+            return 1
+        }
+
+        """
+        let preamble = (failSwitch ? failure : "") + (denyHardLinks ? hardLinkDenial : "")
+        return try runProcess("/bin/sh", ["-c", preamble + script], label: "Loopback SSH")
     }
 
     func upload(_ files: [URL], to directory: String) throws {

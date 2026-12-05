@@ -43,9 +43,10 @@ package enum Command {
         if command == .auditAppStore {
             return .failure("audit-appstore is not yet implemented.", code: 69)
         }
-        let json = flags.contains("--json")
+        let options = Options(flags, command: command)
+        let json = options.has("--json")
         do {
-            let options = try Options(flags, command: command)
+            if let error = options.error { throw error }
             let channel = try ChannelURL(options.required("--channel-url"), requireHTTPS: command == .publish)
             switch command {
             case .nextBuild:
@@ -150,26 +151,40 @@ enum Subcommand: String {
 
 struct Options {
     private var values: [String: [String]] = [:]
+    private(set) var error: UsageError?
 
-    init(_ arguments: [String], command: Subcommand) throws {
+    init(_ arguments: [String], command: Subcommand) {
         let switches: Set = command == .publish ? ["--json", "--force"] : ["--json"]
+        let valueOptions = command.valueOptions
         let repeatable: Set = ["--header", "--ssh-option"]
         var remaining = arguments[...]
-        while let option = remaining.popFirst() {
-            guard switches.contains(option) || command.valueOptions.contains(option) else {
-                throw UsageError("Unknown option '\(option)'.\n\(command.usage)")
-            }
-            guard values[option] == nil || repeatable.contains(option) else {
-                throw UsageError("\(option) may only be passed once.")
-            }
-            if switches.contains(option) {
-                values[option] = []
+        while let argument = remaining.popFirst() {
+            let parts = argument.utf8.split(separator: 0x3D, maxSplits: 1, omittingEmptySubsequences: false)
+            let option = String(decoding: parts[0], as: UTF8.self)
+            let attached = parts.count == 2 ? String(decoding: parts[1], as: UTF8.self) : nil
+            let optionValues: [String]
+            if valueOptions.contains(option) {
+                guard let value = attached ?? remaining.popFirst() else {
+                    error = error ?? UsageError("Missing value for \(option).")
+                    continue
+                }
+                optionValues = [value]
+            } else if switches.contains(option) {
+                guard attached == nil else {
+                    error = error ?? UsageError("\(option) does not take a value.")
+                    continue
+                }
+                optionValues = []
+            } else {
+                error = error ?? UsageError("Unknown option '\(option)'.\n\(command.usage)")
                 continue
             }
-            guard let value = remaining.popFirst(), !value.hasPrefix("--") else {
-                throw UsageError("Missing value for \(option).")
+            // Keep parsing after an error so real --json switches still format usage errors.
+            guard values[option] == nil || repeatable.contains(option) else {
+                error = error ?? UsageError("\(option) may only be passed once.")
+                continue
             }
-            values[option, default: []].append(value)
+            values[option, default: []].append(contentsOf: optionValues)
         }
     }
 

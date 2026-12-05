@@ -88,6 +88,60 @@ struct PublisherTests {
         #expect(try readFeed(out).build == 1)
     }
 
+    @Test func publishesAWorldReadableCopyOfAnOwnerOnlyIPA() async throws {
+        let work = try TestDirectory()
+        let ipa = try work.makeIPA(build: "1")
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: ipa.path)
+        let out = work.url.appendingPathComponent("channel")
+
+        _ = try await publish(ipa, to: out).requireSuccessJSON()
+
+        #expect(try permissions(of: out.appendingPathComponent("app-1.ipa")) == 0o644)
+        #expect(try permissions(of: ipa) == 0o600)
+    }
+
+    @Test(arguments: ["-- Fix", "---", "--json"])
+    func notesConsumeTheNextArgumentAsLiteralText(notes: String) async throws {
+        let work = try TestDirectory()
+        let ipa = try work.makeIPA(build: "1")
+        let out = work.url.appendingPathComponent("channel")
+        let result = await Command.execute([
+            "publish", "--ipa", ipa.path, "--channel-url", channel, "--out", out.path, "--notes", notes,
+        ], profileDecoder: TestProfile())
+
+        #expect(result.exitCode == 0)
+        #expect(result.stderr == nil)
+        #expect(result.stdout.hasPrefix("Published "))
+        #expect(try readFeed(out).releaseNotes == notes)
+    }
+
+    @Test(arguments: ["--json", "\u{0301}Fix=a=b", ""])
+    func supportsEqualsForValueOptionsAlongsideJSONSwitch(notes: String) async throws {
+        let work = try TestDirectory()
+        let ipa = try work.makeIPA(build: "1")
+        let out = work.url.appendingPathComponent("channel")
+        let result = await Command.execute([
+            "publish", "--ipa=\(ipa.path)", "--channel-url=\(channel)", "--out=\(out.path)",
+            "--notes=\(notes)", "--keep-builds=1", "--json",
+        ], profileDecoder: TestProfile())
+
+        _ = try result.requireSuccessJSON()
+        #expect(try readFeed(out).releaseNotes == notes)
+    }
+
+    @Test func onlyParsedJSONSwitchesAffectUsageErrors() async throws {
+        let notes = await Command.execute(["publish", "--notes", "--json", "--unknown"])
+        #expect(notes.exitCode == 64)
+        #expect(notes.stdout.isEmpty)
+        #expect(notes.stderr?.contains("Unknown option") == true)
+
+        let flag = await Command.execute(["publish", "--unknown", "--json"])
+        try flag.expectFailure("Unknown option")
+
+        let attached = await Command.execute(["publish", "--force=true", "--json"])
+        try attached.expectFailure("--force does not take a value")
+    }
+
     @Test func rejectsDuplicateStaleAndDifferentBundleBuildsUntilForced() async throws {
         let work = try TestDirectory()
         let out = work.url.appendingPathComponent("channel")
