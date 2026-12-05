@@ -5,6 +5,25 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct UpdaterLifecycleTests {
+    @Test func mountingInAnActiveWindowChecksImmediatelyAndThrottlesTheNextActivation() async {
+        let harness = UpdaterHarness()
+        harness.hasActiveWindowScene = true
+        var presented: [Int] = []
+        let updater = harness.makeUpdater(.init(customUpdatePresenter: { release, _ in
+            presented.append(release.build)
+        }))
+
+        updater.startAutomaticChecks()
+        #expect(updater.state == .checking)
+        updater.startAutomaticChecks()
+        await waitForCheck(updater)
+        harness.observer?(.activated)
+        #expect(updater.state != .checking)
+        #expect(harness.requests.count == 1)
+        #expect(harness.observationCount == 1)
+        #expect(presented == [118])
+    }
+
     @Test func releaseDeviceChecksOnActivationAndThrottlesForThirtySeconds() async throws {
         let harness = UpdaterHarness()
         var presentedBuilds: [Int] = []
@@ -148,23 +167,64 @@ struct UpdaterLifecycleTests {
         #expect(updater.installability(for: release) == expected)
     }
 
-    @Test func detectsXCTestAndSilencesAutomaticWorkInTheTestHost() async {
+    @Test func recognizesXCTestEnvironmentAndRuntimeClassMarkers() {
         let runtime = Updater.Environment.RuntimeEnvironment.self
-        #expect(!runtime.detectsTests(environment: [:], hasXCTestCase: false))
-        #expect(runtime.detectsTests(environment: ["XCTestConfigurationFilePath": ""], hasXCTestCase: false))
-        #expect(runtime.detectsTests(environment: [:], hasXCTestCase: true))
+        #expect(!runtime.detectsTests(environment: [:], classExists: { _ in false }))
+        #expect(!runtime.detectsTests(environment: ["DYLD_INSERT_LIBRARIES": "libMainThreadChecker.dylib"], classExists: { _ in false }))
+        for key in ["XCTestConfigurationFilePath", "XCTestSessionIdentifier", "XCTestBundlePath"] {
+            #expect(runtime.detectsTests(environment: [key: ""], classExists: { _ in false }))
+        }
+        #expect(runtime.detectsTests(environment: ["DYLD_INSERT_LIBRARIES": "/tmp/XCTAutomationSupport"], classExists: { _ in false }))
+        for className in ["XCTestCase", "XCTAutomationSession", "XCTTargetBootstrap"] {
+            #expect(runtime.detectsTests(environment: [:], classExists: { $0 == className }))
+        }
+    }
 
+    @Test func detectsAutomationLoadedAfterInitializationAndSilencesAutomaticWork() async {
         let harness = UpdaterHarness()
-        harness.runtime.isRunningTests = runtime.detectsTests(environment: ["XCTestConfigurationFilePath": "test.xctest"], hasXCTestCase: false)
+        harness.runtime.isRunningTests = { [weak harness] in
+            Updater.Environment.RuntimeEnvironment.detectsTests(environment: [:]) {
+                harness?.loadedRuntimeClasses.contains($0) == true
+            }
+        }
+        harness.hasActiveWindowScene = true
         let updater = harness.makeUpdater(.init(
             allowsAutomaticChecksInDebugBuilds: true,
             customUpdatePresenter: { _, _ in Issue.record("Unexpected test host presentation") }
         ))
+
+        harness.loadedRuntimeClasses.insert("XCTAutomationSession")
         updater.startAutomaticChecks()
         harness.observer?(.activated)
         #expect(updater.state == .idle)
         #expect(harness.requests.isEmpty)
         #expect(await updater.refreshNow() != nil)
+    }
+
+    @Test func suppressesPresentationWhenTestAutomationLoadsDuringTheFeedRequest() async {
+        let harness = UpdaterHarness()
+        harness.runtime.isRunningTests = { [weak harness] in
+            Updater.Environment.RuntimeEnvironment.detectsTests(environment: [:]) {
+                harness?.loadedRuntimeClasses.contains($0) == true
+            }
+        }
+        let started = Gate()
+        let finish = Gate()
+        harness.fetch = { request in
+            started.open()
+            await finish.wait()
+            return (UpdaterHarness.feed(), UpdaterHarness.response(to: request))
+        }
+        let updater = harness.makeUpdater(.init(customUpdatePresenter: { _, _ in
+            Issue.record("Unexpected presentation after test automation loaded")
+        }))
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        await started.wait()
+        harness.loadedRuntimeClasses.insert("XCTTargetBootstrap")
+        finish.open()
+        await waitForCheck(updater)
+        #expect(harness.requests.count == 1)
     }
 
     @Test func automaticPresentationSupportsHeadlessBuiltInAndCustomModes() async {

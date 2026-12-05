@@ -129,18 +129,76 @@ struct UpdaterFeedTests {
             #expect(updater.state == .unavailable)
         }
 
-        harness.channelURL = URL(string: "http://ota.example.test/dev/")!
         harness.data = UpdaterHarness.feed()
-        let insecureChannel = harness.makeUpdater()
-        #expect(await insecureChannel.refreshNow() == nil)
-        #expect(insecureChannel.state == .unavailable)
-
         for missingID in [nil, ""] {
             harness.bundleInfo.id = missingID
-            harness.channelURL = UpdaterHarness.channel
             let missingBundleID = harness.makeUpdater()
             #expect(await missingBundleID.refreshNow() == nil)
             #expect(missingBundleID.state == .unavailable)
         }
+    }
+
+    @Test(arguments: ["http://ota.example.test/dev/", "https:///dev/"])
+    func rejectsInsecureChannelsBeforeRequestingHeadersOrOpeningThePage(channel: String) async throws {
+        actor HeaderProvider {
+            var calls = 0
+
+            func headers() -> [String: String] {
+                calls += 1
+                return ["Authorization": "Bearer example"]
+            }
+        }
+
+        let harness = UpdaterHarness()
+        harness.channelURL = try #require(URL(string: channel))
+        harness.data = UpdaterHarness.feed(manifestURL: "https://ota.example.test/dev/manifest.plist")
+        let provider = HeaderProvider()
+        let updater = harness.makeUpdater(.init(feedHeaders: { await provider.headers() }))
+
+        #expect(await updater.refreshNow() == nil)
+        #expect(updater.state == .unavailable)
+        #expect(await provider.calls == 0)
+        #expect(harness.requests.isEmpty)
+        #expect(await !updater.openChannelPage())
+        #expect(harness.openedURLs.isEmpty)
+    }
+
+    @Test(arguments: ["http", "https"])
+    func verifiesTheFinalFeedResponseURL(scheme: String) async throws {
+        let harness = UpdaterHarness()
+        let finalURL = try #require(URL(string: "\(scheme)://redirect.example.test/feed.json"))
+        let response = try #require(HTTPURLResponse(url: finalURL, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let data = UpdaterHarness.feed(manifestURL: "https://ota.example.test/dev/manifest.plist")
+        harness.fetch = { _ in (data, response) }
+        let updater = harness.makeUpdater()
+
+        let release = await updater.refreshNow()
+        if scheme == "https" {
+            let release = try #require(release)
+            #expect(updater.state == .updateAvailable(release, .installable))
+        } else {
+            #expect(release == nil)
+            #expect(updater.state == .unavailable)
+        }
+    }
+
+    @Test(arguments: ["http", "https"])
+    func redirectDelegateOnlyFollowsHTTPS(scheme: String) async throws {
+        let session = Updater.Environment.makeFeedSession(requestTimeout: 4)
+        defer { session.invalidateAndCancel() }
+        let original = URLRequest(url: UpdaterHarness.channel)
+        let task = session.dataTask(with: original)
+        let response = UpdaterHarness.response(to: original, statusCode: 302)
+        let url = try #require(URL(string: "\(scheme)://ota.example.test/redirected-feed.json"))
+        var redirected = URLRequest(url: url)
+        redirected.setValue("Bearer example", forHTTPHeaderField: "Authorization")
+
+        let followed = await withCheckedContinuation { continuation in
+            Updater.Environment.FeedRedirectDelegate().urlSession(
+                session, task: task, willPerformHTTPRedirection: response, newRequest: redirected,
+                completionHandler: { continuation.resume(returning: $0) }
+            )
+        }
+        #expect(followed == (scheme == "https" ? redirected : nil))
     }
 }

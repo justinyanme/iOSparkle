@@ -21,9 +21,10 @@ extension IOSparkleUpdater {
         @MainActor
         static func live(requestTimeout: TimeInterval) -> Self {
             let session = makeFeedSession(requestTimeout: requestTimeout)
+            let redirectDelegate = FeedRedirectDelegate()
             return Self(
                 clock: .continuous,
-                fetcher: { try await session.data(for: $0) },
+                fetcher: { try await session.data(for: $0, delegate: redirectDelegate) },
                 urlOpener: { url in
                     #if canImport(UIKit)
                     await UIApplication.shared.open(url)
@@ -47,6 +48,22 @@ extension IOSparkleUpdater {
             return URLSession(configuration: configuration)
         }
 
+        final class FeedRedirectDelegate: NSObject, URLSessionTaskDelegate {
+            func urlSession(
+                _ session: URLSession,
+                task: URLSessionTask,
+                willPerformHTTPRedirection response: HTTPURLResponse,
+                newRequest request: URLRequest,
+                completionHandler: @escaping @Sendable (URLRequest?) -> Void
+            ) {
+                guard let url = request.url, IOSparkleUpdater.isHTTPS(url) else {
+                    completionHandler(nil)
+                    return
+                }
+                completionHandler(request)
+            }
+        }
+
         struct Clock {
             var now: @MainActor () -> ContinuousClock.Instant
             var sleepUntil: @MainActor (ContinuousClock.Instant) async throws -> Void
@@ -65,6 +82,7 @@ extension IOSparkleUpdater {
             }
 
             var observe: @MainActor (@escaping @MainActor (Event) -> Void) -> AnyCancellable
+            var hasActiveWindowScene: @MainActor () -> Bool
             var saveRestorationActivities: @MainActor () -> Void
 
             static var live: Self {
@@ -78,8 +96,14 @@ extension IOSparkleUpdater {
                             (UIScene.didEnterBackgroundNotification, .enteredBackground),
                         ]
                         let observers = events.map { name, event in
-                            center.addObserver(forName: name, object: nil, queue: .main) { _ in
-                                MainActor.assumeIsolated { receive(event) }
+                            center.addObserver(forName: name, object: nil, queue: .main) { notification in
+                                guard let scene = notification.object as? UIWindowScene else { return }
+                                MainActor.assumeIsolated {
+                                    // willDeactivate can arrive before activationState changes.
+                                    if event == .activated || !activeWindowSceneExists(excluding: scene) {
+                                        receive(event)
+                                    }
+                                }
                             }
                         }
                         return removal(of: observers, from: center)
@@ -87,15 +111,46 @@ extension IOSparkleUpdater {
                         return AnyCancellable {}
                         #endif
                     },
+                    hasActiveWindowScene: {
+                        #if canImport(UIKit)
+                        activeWindowSceneExists()
+                        #else
+                        false
+                        #endif
+                    },
                     saveRestorationActivities: {
                         #if canImport(UIKit)
                         for session in UIApplication.shared.openSessions {
-                            session.stateRestorationActivity = session.scene?.userActivity
+                            saveRestorationActivity(
+                                from: session.scene,
+                                delegateActivity: { $0.delegate?.stateRestorationActivity?(for: $0) },
+                                userActivity: \.userActivity,
+                                save: { session.stateRestorationActivity = $0 }
+                            )
                         }
                         #endif
                     }
                 )
             }
+
+            static func saveRestorationActivity<Scene>(
+                from scene: Scene?,
+                delegateActivity: (Scene) -> NSUserActivity?,
+                userActivity: (Scene) -> NSUserActivity?,
+                save: (NSUserActivity) -> Void
+            ) {
+                guard let scene, let activity = delegateActivity(scene) ?? userActivity(scene) else { return }
+                save(activity)
+            }
+
+            #if canImport(UIKit)
+            @MainActor
+            private static func activeWindowSceneExists(excluding leavingScene: UIWindowScene? = nil) -> Bool {
+                UIApplication.shared.connectedScenes.contains { scene in
+                    scene is UIWindowScene && scene !== leavingScene && scene.activationState == .foregroundActive
+                }
+            }
+            #endif
 
             private static func removal(of observers: [NSObjectProtocol], from center: NotificationCenter) -> AnyCancellable {
                 AnyCancellable { observers.forEach(center.removeObserver) }
@@ -123,7 +178,7 @@ extension IOSparkleUpdater {
         struct RuntimeEnvironment {
             var isDebugBuild: Bool
             var isSimulator: Bool
-            var isRunningTests: Bool
+            var isRunningTests: @MainActor () -> Bool
             var operatingSystemVersion: OperatingSystemVersion
 
             static var current: Self {
@@ -141,13 +196,21 @@ extension IOSparkleUpdater {
                 return Self(
                     isDebugBuild: isDebugBuild,
                     isSimulator: isSimulator,
-                    isRunningTests: detectsTests(environment: process.environment, hasXCTestCase: NSClassFromString("XCTestCase") != nil),
+                    isRunningTests: {
+                        detectsTests(environment: ProcessInfo.processInfo.environment) { NSClassFromString($0) != nil }
+                    },
                     operatingSystemVersion: process.operatingSystemVersion
                 )
             }
 
-            static func detectsTests(environment: [String: String], hasXCTestCase: Bool) -> Bool {
-                environment["XCTestConfigurationFilePath"] != nil || hasXCTestCase
+            static func detectsTests(environment: [String: String], classExists: (String) -> Bool) -> Bool {
+                environment["XCTestConfigurationFilePath"] != nil
+                    || environment["XCTestSessionIdentifier"] != nil
+                    || environment["XCTestBundlePath"] != nil
+                    || environment["DYLD_INSERT_LIBRARIES"]?.contains("XCT") == true
+                    || classExists("XCTestCase")
+                    || classExists("XCTAutomationSession")
+                    || classExists("XCTTargetBootstrap")
             }
         }
 

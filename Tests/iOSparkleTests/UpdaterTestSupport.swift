@@ -12,7 +12,7 @@ final class UpdaterHarness {
     var channelURL = channel
     var bundleInfo = Updater.Environment.BundleInfo(id: bundleId, version: "1.3.0", build: 117)
     var runtime = Updater.Environment.RuntimeEnvironment(
-        isDebugBuild: false, isSimulator: false, isRunningTests: false,
+        isDebugBuild: false, isSimulator: false, isRunningTests: { false },
         operatingSystemVersion: .init(majorVersion: 17, minorVersion: 0, patchVersion: 0)
     )
     let clock = TestClock()
@@ -26,6 +26,8 @@ final class UpdaterHarness {
     var dismissedBuilds: [String: Int] = [:]
     var dismissalStore: Updater.Environment.DismissedStore?
     var events: [String] = []
+    var hasActiveWindowScene = false
+    var loadedRuntimeClasses: Set<String> = []
     var observationCount = 0
     var observer: (@MainActor (Updater.Environment.SceneLifecycle.Event) -> Void)?
 
@@ -48,6 +50,7 @@ final class UpdaterHarness {
                     self.observer = receive
                     return AnyCancellable { self.observer = nil }
                 },
+                hasActiveWindowScene: { self.hasActiveWindowScene },
                 saveRestorationActivities: { self.events.append("restore") }
             ),
             bundleInfo: bundleInfo,
