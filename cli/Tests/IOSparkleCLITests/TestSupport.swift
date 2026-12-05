@@ -13,6 +13,11 @@ final class TestDirectory {
     deinit { try? FileManager.default.removeItem(at: url) }
 }
 
+func permissions(of file: URL) throws -> Int {
+    let attributes = try FileManager.default.attributesOfItem(atPath: file.path)
+    return try #require(attributes[.posixPermissions] as? Int)
+}
+
 extension CommandResult {
     func requireSuccessJSON() throws -> [String: Any] {
         #expect(exitCode == 0, "Stderr: \(stderr ?? "")")

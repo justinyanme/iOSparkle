@@ -87,6 +87,7 @@ struct Publisher {
             throw CLIError("--ipa must name a regular file.")
         }
         try files.copyItem(at: source, to: snapshot)
+        try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: snapshot.path)
         let ipa = try IPA(archive: snapshot, unpackTo: workspace.appendingPathComponent("unpacked"), profileDecoder: profileDecoder)
         let fingerprint = try IPAFingerprint.read(snapshot)
         let feed = FeedDocument(

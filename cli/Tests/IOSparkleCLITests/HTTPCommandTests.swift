@@ -15,8 +15,8 @@ struct HTTPCommandTests {
         }
         let url = mock.url("a%2Fb")
         let result = await mock.run("next-build", channel: url, extra: [
-            "--header", "Authorization: Bearer example", "--header", "X-Channel: development",
-            "--timeout", "4.5", "--json",
+            "--header", "Authorization: Bearer example", "--header=X-Channel: development",
+            "--timeout=4.5", "--json",
         ])
         let json = try result.requireSuccessJSON()
         #expect(json["currentBuild"] as? Int == 118)
