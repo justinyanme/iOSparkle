@@ -15,7 +15,9 @@ status: accepted
    - **iOS 模拟器**：自动检查关闭；手动面板照常拉取展示远端 **Feed** 元数据，但禁用安装动作并标注模拟器不支持无线安装；
    - **系统低于 `feed.minimumOSVersion`**：自动检查静默抑制，手动面板禁用安装并展示所需最低系统版本；
    - **XCTest / UI Test 宿主进程**：自动识别测试环境并静默跳过自动网络检查与弹窗，确保零污染宿主测试稳定性。
-5. **公开手动控制动作**：暴露 `refreshNow() async`、`installUpdate() async -> Bool`（取消返回 `false` 零副作用；确认返回 `true` 则同步写回所有打开会话的 `stateRestorationActivity` → 限时执行 `beforeExitForInstall` → `exit(0)`）与 `openChannelPage() async -> Bool`。
+5. **无头原子 API 与开箱即用内置 UI 双层解耦**：
+   - **原子 API 层（支持 100% 关闭内置 UI 自行实现界面）**：`Configuration` 提供 `presentsAutomaticAlert: Bool = true`（设为 `false` 时框架仅更新状态绝不触碰任何视图层级）与 `customUpdatePresenter` 闭包钩子；`IOSparkleUpdater` 公开暴露完整的无 UI 原子能力——`@Published state`、`installability(for:)`、`refreshNow() async -> Release?`、`dismissUpdate(build:)`、`resetDismissedUpdate()`、`installUpdate() async -> Bool`（取消返回 `false` 零副作用；确认返回 `true` 则写回 `stateRestorationActivity` → 限时执行 `beforeExitForInstall` → `exit(0)`）与 `openChannelPage() async -> Bool`。
+   - **默认内置 UI 层（纯代码零资源 Bundle）**：自动提示默认采用系统原生 `UIAlertController`（首行结构化元数据 `版本 (构建) · 短SHA · 体积`，次段可选精简纯文本 `releaseNotes`）；内嵌设置组件 `IOSparkleDebugSection` 采用原生三行 `insetGrouped` 直铺布局，独立二级页 `IOSparkleDebugViewController` / `IOSparkleDebugView` 提供完整本地/远端诊断与重置免打扰记录；纯代码字典内联覆盖 `en` / `zh-Hans` / `zh-Hant`（优先读取 `Bundle.main.preferredLocalizations` 跟随宿主应用语言）。
 
 ## Considered Options
 
