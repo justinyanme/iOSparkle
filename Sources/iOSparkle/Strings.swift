@@ -39,7 +39,8 @@ struct Strings {
             let languageTags = subtags.dropFirst().prefix { $0.count > 1 }
             if languageTags.contains("hant") { return .zhHant }
             if languageTags.contains("hans") { return .zhHans }
-            return languageTags.contains(where: ["tw", "hk", "mo"].contains) ? .zhHant : .zhHans
+            let traditionalRegions: Set<Substring> = ["tw", "hk", "mo"]
+            return languageTags.contains(where: traditionalRegions.contains) ? .zhHant : .zhHans
         default: return nil
         }
     }
