@@ -206,6 +206,12 @@ public final class IOSparkleUpdater: ObservableObject {
         }
     }
 
+    @discardableResult
+    func refreshOnSettingsEntry() async -> Release? {
+        guard !isPreview else { return nil }
+        return await refreshNow()
+    }
+
     /// Refreshes the Feed immediately without invoking automatic presentation.
     @discardableResult
     public func refreshNow() async -> Release? {

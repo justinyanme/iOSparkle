@@ -4,6 +4,46 @@ import Testing
 
 @MainActor
 struct DebugStatusTests {
+    @Test(arguments: [117, 118])
+    func settingsEntryRefreshesALoadedFeedDuringTheAutomaticThrottle(build: Int) async {
+        let harness = UpdaterHarness()
+        harness.data = UpdaterHarness.feed(build: build)
+        let updater = harness.makeUpdater()
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        await waitForCheck(updater)
+        #expect(updater.state.release?.build == build)
+        #expect(harness.requests.count == 1)
+
+        harness.data = UpdaterHarness.feed(build: 119)
+        harness.observer?(.activated)
+        #expect(updater.state.release?.build == build)
+        #expect(await updater.refreshOnSettingsEntry()?.build == 119)
+        #expect(harness.requests.count == 2)
+    }
+
+    @Test func settingsEntryRetriesAfterAnUnavailableFeed() async {
+        let harness = UpdaterHarness()
+        harness.statusCode = 503
+        let updater = harness.makeUpdater()
+        #expect(await updater.refreshOnSettingsEntry() == nil)
+        #expect(updater.state == .unavailable)
+
+        harness.statusCode = 200
+        #expect(await updater.refreshOnSettingsEntry()?.build == 118)
+        #expect(harness.requests.count == 2)
+    }
+
+    @Test func settingsEntrySkipsRefreshForPreview() async {
+        let release = sampleRelease()
+        let state = Updater.State.updateAvailable(release, .installable)
+        let updater = Updater.preview(state: state)
+
+        #expect(await updater.refreshOnSettingsEntry() == nil)
+        #expect(await updater.refreshNow() == release)
+        #expect(updater.state == state)
+    }
+
     @Test func previewSeedsEveryPanelStateAndLeavesItInPlace() async {
         let current = sampleRelease(build: 100)
         let newer = sampleRelease()
