@@ -14,7 +14,7 @@ status: accepted
    - `manifest.plist` 仅生成 `items[0].assets[0]`（`kind = "software-package"`，`url` 做 XML 实体转义）与 `items[0].metadata`（`bundle-identifier`、`bundle-version`、`kind = "software"`、`platform-identifier = "com.apple.platform.iphoneos"`、`title`），不生成已废弃 MD5 或仅 iOS 26+ 支持的单值 `sha256`。
    - 构造 `itms-services://?action=download-manifest&url=<encodedManifestURL>` 时，必须对完整 `manifestURL` 仅保留 RFC 3986 `unreserved` 字符集（`A-Za-z0-9-._~`）进行百分号编码（严禁使用保留 `&`/`+`/`=` 的 `CharacterSet.urlQueryAllowed`），确保带预签名 Query 参数的清单地址经 `itunesstored` 单次解码后逐字节无损还原。
 4. **私有 `Channel` 鉴权扩展边界与两级官方自托管架构**：
-   - 鉴于 `itunesstored` 不共享 **Host App** 的任何 Header、Cookie 或 ATS 豁免且禁止 `127.0.0.1` 本机回环，客户端仅在阶段 1 拉取 `feed.json` 时开放可选自定义请求头钩子，配合动态 `manifestURL` 对接边缘预签名门卫。
+   - 鉴于 `itunesstored` 不共享 **Host App** 的任何 Header、Cookie 或 ATS 豁免且禁止本机回环地址，客户端仅在阶段 1 拉取 `feed.json` 时开放可选自定义请求头钩子，配合动态 `manifestURL` 对接边缘预签名门卫。
    - 官网内置两级参考方案：**Tier 1 纯静态零代码方案**（Tailscale Serve `*.ts.net`、自有域名 + WireGuard/Surge Ponte + DNS-01 ACME、或公网静态源配 256-bit 高熵 Capability URL 路径前缀）与 **Tier 2 动态门卫方案**（轻量无状态 Cloudflare Worker 校验 Bearer Token 后实时签发短期 `manifestURL` 与私有 R2/S3 `GetObject` 预签名 `.ipa` 链接，绕开 SigV4 7 天硬过期死穴）；服务端 HTTP 契约明确要求 `feed.json`/`manifest.plist` 返回 `Cache-Control: no-store`、`.plist` 为 `text/xml`、`.ipa` 为 `application/octet-stream` 且支持精确 `Content-Length` 与 `Accept-Ranges: bytes`（禁开动态 gzip）。
 
 ## Considered Options
