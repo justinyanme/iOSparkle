@@ -23,6 +23,9 @@ public struct IOSparkleDebugSection: View {
         let status = DebugStatus(updater.state)
         Section {
             DebugStatusSummary(updater: updater, status: status, strings: strings)
+                .task(id: ObjectIdentifier(updater)) {
+                    await updater.refreshOnSettingsEntry()
+                }
             DebugPrimaryAction(updater: updater, status: status, strings: strings)
             NavigationLink {
                 IOSparkleDebugView(updater: updater)
@@ -31,10 +34,6 @@ public struct IOSparkleDebugSection: View {
             }
         } header: {
             Text(strings[.channelFeed])
-        }
-        .onAppear {
-            guard !updater.isPreview else { return }
-            Task { await updater.refreshNow() }
         }
     }
 }
@@ -98,7 +97,7 @@ public struct IOSparkleDebugView: View {
         .listStyle(.insetGrouped)
         .navigationTitle(strings[.developerUpdates])
         .task(id: ObjectIdentifier(updater)) {
-            if !updater.isPreview, updater.state == .idle { await updater.refreshNow() }
+            await updater.refreshOnSettingsEntry()
         }
         .onChange(of: release?.commit) { _ in copied = nil }
         .task(id: copied) {
