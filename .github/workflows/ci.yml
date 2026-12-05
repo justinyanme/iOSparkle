@@ -22,3 +22,13 @@ jobs:
           swift --version
       - name: Test packages and verify sample archives
         run: ./scripts/ci-verify-audit.sh
+
+  site:
+    name: Static website
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build and verify the static site
+        run: ./scripts/verify-site.sh
