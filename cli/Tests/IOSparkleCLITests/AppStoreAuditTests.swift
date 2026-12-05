@@ -103,6 +103,9 @@ struct AppStoreAuditTests {
             "Watch/Watch.app/PlugIns/Watch.appex/iOSparkle_foo.bundle",
             "\u{0301}Extensions/Extra.appex/iosPARKLE.txt",
             "Resources/symlink-iOSparkle",
+            "Resources/iOSparkle\u{0301}.bundle",
+            "Frameworks/\u{0130}OSparkle.framework",
+            "Resources/ｉＯＳｐａｒｋｌｅ.bundle",
         ]
         for name in names.prefix(2) {
             try FileManager.default.createDirectory(at: app.appendingPathComponent(name), withIntermediateDirectories: true)
@@ -112,7 +115,10 @@ struct AppStoreAuditTests {
         try Data().write(to: file)
         let link = app.appendingPathComponent(names[3])
         try FileManager.default.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "missing")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "../Info.plist")
+        for name in names.dropFirst(4) {
+            try FileManager.default.createDirectory(at: app.appendingPathComponent(name), withIntermediateDirectories: true)
+        }
 
         let report = try await audit(app).report(exit: 1, type: "app")
         report.expectOnly(failures: ["bundleTree"], advisory: "dsymSymbols")
@@ -121,6 +127,91 @@ struct AppStoreAuditTests {
         #expect(human.exitCode == 1)
         #expect(human.stdout.contains("✗ Bundle tree [fail]"))
         #expect(human.stdout.contains("Remove it from the App Store build"))
+    }
+
+    @Test func checksInputAppNameBeforeResolvingSymlinks() async throws {
+        let work = try TestDirectory()
+        let app = try makeApp(at: work.url.appendingPathComponent("Clean.app"))
+        let alias = work.url.appendingPathComponent("iOSparkle.app")
+        try FileManager.default.createSymbolicLink(atPath: alias.path, withDestinationPath: app.lastPathComponent)
+
+        let report = try await audit(alias).report(exit: 1, type: "app")
+        report.expectOnly(failures: ["bundleTree"], advisory: "dsymSymbols")
+        #expect(report.artifactPath == alias.path)
+        #expect(report.checks["bundleTree"]?.findings.compactMap(\.path) == ["iOSparkle.app"])
+    }
+
+    @Test(arguments: [false, true])
+    func rejectsEscapingDanglingAndLoopingBundleSymlinks(_ packed: Bool) async throws {
+        let work = try TestDirectory()
+        let app = try makeApp(at: work.url.appendingPathComponent("Payload/Example.app"))
+        let support = work.url.appendingPathComponent("Support")
+        try writePlist(["LSApplicationQueriesSchemes": ["itms-services"]],
+                       to: support.appendingPathComponent("Share.appex/Info.plist"))
+        try thinMachO(magic: 0xFEEDFACF, payload: "download-manifest").write(to: support.appendingPathComponent("Example"))
+        try FileManager.default.createDirectory(at: support.appendingPathComponent("iOSparkle.framework"),
+                                                withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: app.appendingPathComponent("PlugIns"), withIntermediateDirectories: true)
+        let links = [
+            "Example": "../../Support/Example",
+            "PlugIns/Share.appex": "../../../Support/Share.appex",
+            "Helper": "../../Support/iOSparkle.framework",
+            "Dangling": "Missing",
+            "LoopA": "LoopB",
+            "LoopB": "LoopA",
+            "BundleRoot": ".",
+        ]
+        for (name, destination) in links {
+            try FileManager.default.createSymbolicLink(atPath: app.appendingPathComponent(name).path,
+                                                       withDestinationPath: destination)
+        }
+
+        let artifact = packed ? try zipIPA(in: work.url, entries: ["Payload", "Support"]) : app
+        let report = try await audit(artifact).report(exit: 1, type: packed ? "ipa" : "app")
+        report.expectOnly(failures: ["bundleTree"], advisory: "dsymSymbols")
+        let findings = try #require(report.checks["bundleTree"]?.findings)
+        #expect(Set(findings.compactMap(\.path)) == Set(links.keys))
+        for name in ["Example", "PlugIns/Share.appex", "Helper", "BundleRoot"] {
+            #expect(findings.contains { $0.path == name && $0.message.contains("strictly inside the app bundle") })
+        }
+        for name in ["Dangling", "LoopA", "LoopB"] {
+            #expect(findings.contains { $0.path == name && $0.message.contains("Could not verify symbolic link containment") })
+        }
+        #expect(findings.contains { $0.path == "Helper" && $0.message.contains("contains iOSparkle") })
+    }
+
+    @Test(arguments: [false, true])
+    func allowsVersionedFrameworkSymlinksAndScansTheBinaryOnce(_ packed: Bool) async throws {
+        let work = try TestDirectory()
+        let app = try makeApp(at: work.url.appendingPathComponent("Payload/Example.app"))
+        let framework = app.appendingPathComponent("Frameworks/Utility.framework")
+        try writePlist(["CFBundleIdentifier": "com.example.utility"],
+                       to: framework.appendingPathComponent("Versions/A/Resources/Info.plist"))
+        let binaryPath = "Frameworks/Utility.framework/Versions/A/Utility"
+        let binary = app.appendingPathComponent(binaryPath)
+        try thinMachO(magic: 0xFEEDFACF).write(to: binary)
+        for (name, destination) in [
+            ("Versions/Current", "A"),
+            ("Resources", "Versions/Current/Resources"),
+            ("Utility", "Versions/Current/Utility"),
+        ] {
+            try FileManager.default.createSymbolicLink(atPath: framework.appendingPathComponent(name).path,
+                                                       withDestinationPath: destination)
+        }
+
+        let type = packed ? "ipa" : "app"
+        let cleanArtifact = packed ? try zipIPA(in: work.url, entries: ["Payload"]) : app
+        let clean = try await audit(cleanArtifact).report(exit: 0, type: type)
+        clean.expectOnly(advisory: "dsymSymbols")
+
+        try thinMachO(magic: 0xFEEDFACF, payload: "download-manifest").write(to: binary)
+        let leakyArtifact = packed ? try zipIPA(in: work.url, entries: ["Payload"], name: "Leaky.ipa") : app
+        let failed = try await audit(leakyArtifact).report(exit: 1, type: type)
+        failed.expectOnly(failures: ["machOBytes"], advisory: "dsymSymbols")
+        let findings = try #require(failed.checks["machOBytes"]?.findings)
+        #expect(findings.count == 1)
+        #expect(findings.first?.path == binaryPath)
+        #expect(findings.first?.hitCount == 1)
     }
 
     @Test func scansRootAndNestedBinaryAndXMLPlists() async throws {
@@ -258,27 +349,59 @@ struct AppStoreAuditTests {
 
     @Test func scansDSYMsInsideIPAAndAlongsideBareArtifacts() async throws {
         let work = try TestDirectory()
-        let app = try makeApp(at: work.url.appendingPathComponent("Payload/Example.app"))
+        let app = try makeApp(at: work.url.appendingPathComponent("Payload/Host.app"))
         try makeDWARF(in: work.url.appendingPathComponent("Symbols/Inside.dSYM"), name: "Inside")
         let ipa = try zipIPA(in: work.url, entries: ["Payload", "Symbols"])
-        try makeDWARF(in: work.url.appendingPathComponent("Beside.dSYM"), name: "Beside")
-        try makeDWARF(in: app.deletingLastPathComponent().appendingPathComponent("dSYMs/Sibling.dSYM"), name: "Sibling")
+        try makeDWARF(in: work.url.appendingPathComponent("Example.dSYM"), name: "Archive")
+        try makeDWARF(in: work.url.appendingPathComponent("Host.app.dSYM"), name: "Payload")
+        try makeDWARF(in: app.deletingLastPathComponent().appendingPathComponent("dSYMs/Host.app.dSYM"), name: "Sibling")
         let reader = StubSymbols([
             "Inside": .init(raw: "9iOSparkleInside", demangled: "iOSparkle.Inside"),
-            "Beside": .init(raw: "9iOSparkleBeside", demangled: "iOSparkle.Beside"),
+            "Archive": .init(raw: "9iOSparkleArchive", demangled: "iOSparkle.Archive"),
+            "Payload": .init(raw: "9iOSparklePayload", demangled: "iOSparkle.Payload"),
             "Sibling": .init(raw: "9iOSparkleSibling", demangled: "iOSparkle.Sibling"),
         ])
 
         let ipaReport = try await audit(ipa, symbols: reader).report(exit: 1, type: "ipa")
         ipaReport.expectOnly(failures: ["dsymSymbols"])
         let paths = ipaReport.checks["dsymSymbols"]?.findings.compactMap(\.path) ?? []
-        #expect(paths.count == 2)
-        #expect(paths.contains("Symbols/Inside.dSYM/Contents/Resources/DWARF/Inside"))
-        #expect(paths.contains("Beside.dSYM/Contents/Resources/DWARF/Beside"))
+        #expect(Set(paths) == [
+            "Symbols/Inside.dSYM/Contents/Resources/DWARF/Inside",
+            "Example.dSYM/Contents/Resources/DWARF/Archive",
+            "Host.app.dSYM/Contents/Resources/DWARF/Payload",
+        ])
 
         let appReport = try await audit(app, symbols: reader).report(exit: 1, type: "app")
         appReport.expectOnly(failures: ["dsymSymbols"])
         #expect(appReport.checks["dsymSymbols"]?.findings.first?.path?.hasSuffix("/Sibling") == true)
+    }
+
+    @Test func bareArtifactsIgnoreDevelopmentTargetDSYMsAndScanMatchingCompanions() async throws {
+        let work = try TestDirectory()
+        let app = try makeApp(at: work.url.appendingPathComponent("CleanApp.app"))
+        try makeApp(at: work.url.appendingPathComponent("CleanAppDev.app"))
+        try makeApp(at: work.url.appendingPathComponent("Payload/CleanApp.app"))
+        let ipa = try zipIPA(in: work.url, entries: ["Payload"], name: "CleanApp.ipa")
+        try makeDWARF(in: work.url.appendingPathComponent("CleanAppDev.app.dSYM"), name: "Dev")
+        try makeDWARF(in: work.url.appendingPathComponent("dSYMs/CleanApp-Dev.app.dSYM"), name: "Dev")
+        let reader = StubSymbols([
+            "Dev": .init(raw: "9iOSparkleDev", demangled: "iOSparkle.Dev"),
+            "Matching": .init(raw: "9iOSparkleMatching", demangled: "iOSparkle.Matching"),
+        ])
+
+        for (artifact, type) in [(app, "app"), (ipa, "ipa")] {
+            let clean = try await audit(artifact, symbols: reader).report(exit: 0, type: type)
+            clean.expectOnly(advisory: "dsymSymbols")
+        }
+
+        try makeDWARF(in: work.url.appendingPathComponent("CleanApp.app.dSYM"), name: "Matching")
+        for (artifact, type) in [(app, "app"), (ipa, "ipa")] {
+            let failed = try await audit(artifact, symbols: reader).report(exit: 1, type: type)
+            failed.expectOnly(failures: ["dsymSymbols"])
+            #expect(failed.checks["dsymSymbols"]?.findings.compactMap(\.path) == [
+                "CleanApp.app.dSYM/Contents/Resources/DWARF/Matching",
+            ])
+        }
     }
 
     @Test func archiveRequiresReadableDWARF() async throws {
@@ -471,12 +594,12 @@ private func makeDWARF(in bundle: URL, name: String = "Example") throws -> URL {
     return dwarf
 }
 
-private func zipIPA(in directory: URL, entries: [String]) throws -> URL {
-    let ipa = directory.appendingPathComponent("Example.ipa")
+private func zipIPA(in directory: URL, entries: [String], name: String = "Example.ipa") throws -> URL {
+    let ipa = directory.appendingPathComponent(name)
     let zip = Process()
     zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
     zip.currentDirectoryURL = directory
-    zip.arguments = ["-qr", ipa.path] + entries
+    zip.arguments = ["-qry", ipa.path] + entries
     try zip.run()
     zip.waitUntilExit()
     try #require(zip.terminationStatus == 0)

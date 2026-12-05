@@ -31,19 +31,25 @@ struct AppStoreAudit {
                 let app = try singleApp(in: workspace.appendingPathComponent("Payload"))
                 return audit(app: app, type: type, symbolRoot: workspace) {
                     let embedded = try walk(workspace, skippingDSYMs: true).filter(isDSYMBundle)
-                    return try embedded + siblingDSYMs(of: artifact)
+                    let stem = artifact.deletingPathExtension().lastPathComponent
+                    let names: Set = [app.lastPathComponent, stem, stem + ".app", artifact.lastPathComponent]
+                    return try embedded + siblingDSYMs(of: artifact, matching: names)
                 }
             }
         case .app:
-            checks = audit(app: artifact, type: type, symbolRoot: artifact.deletingLastPathComponent()) {
-                try siblingDSYMs(of: artifact)
+            checks = audit(app: artifact, inputAppName: input.lastPathComponent,
+                           type: type, symbolRoot: artifact.deletingLastPathComponent()) {
+                try siblingDSYMs(of: artifact, matching: [artifact.lastPathComponent])
             }
         }
 
         return Report(artifactPath: input.path, artifactType: type, checks: checks)
     }
 
-    private func audit(app: URL, type: ArtifactType, symbolRoot: URL, dsymBundles: () throws -> [URL]) -> Checks {
+    private func audit(
+        app: URL, inputAppName: String? = nil, type: ArtifactType,
+        symbolRoot: URL, dsymBundles: () throws -> [URL]
+    ) -> Checks {
         let entries: [URL]
         let traversalErrors: [Finding]
         do {
@@ -57,16 +63,52 @@ struct AppStoreAudit {
         let plists = [requiredPlist] + entries.filter { $0.lastPathComponent == "Info.plist" && $0.path != requiredPlist.path }
         let profiles = entries.filter { $0.lastPathComponent == "embedded.mobileprovision" }
         return Checks(
-            bundleTree: .checked(traversalErrors + ([app] + entries).compactMap { entry in
-                guard entry.lastPathComponent.lowercased().contains("iosparkle") else { return nil }
-                return Finding(path: entry == app ? app.lastPathComponent : relativePath(entry, to: app),
-                               message: "Bundle entry name contains iOSparkle. Remove it from the App Store build.")
-            }),
+            bundleTree: .checked(traversalErrors + scanBundleTree(entries, in: app, inputAppName: inputAppName)),
             infoPlist: .checked(traversalErrors + scanPlists(plists, in: app)),
             machOBytes: .checked(traversalErrors + scanMachOFiles(entries, in: app)),
             dsymSymbols: scanDSYMs(type: type, root: symbolRoot, bundles: dsymBundles),
             provisioningProfile: .checked(traversalErrors + scanProfiles(profiles, in: app))
         )
+    }
+
+    private func scanBundleTree(_ entries: [URL], in app: URL, inputAppName: String?) -> [Finding] {
+        var findings: [Finding] = []
+        let rootName = app.lastPathComponent
+        let nameMessage = "Bundle entry name contains iOSparkle. Remove it from the App Store build."
+        if containsIOSparkle(rootName) {
+            findings.append(Finding(path: rootName, message: nameMessage))
+        }
+        if let inputAppName, inputAppName != rootName, containsIOSparkle(inputAppName) {
+            findings.append(Finding(path: inputAppName, message: nameMessage))
+        }
+        for entry in entries {
+            let path = relativePath(entry, to: app)
+            if containsIOSparkle(entry.lastPathComponent) {
+                findings.append(Finding(path: path, message: nameMessage))
+            }
+            do {
+                let values = try entry.resourceValues(forKeys: [.isSymbolicLinkKey])
+                guard let isSymbolicLink = values.isSymbolicLink else {
+                    throw CLIError("Could not determine the bundle entry type.")
+                }
+                guard isSymbolicLink else { continue }
+                let destination = try FileManager.default.destinationOfSymbolicLink(atPath: entry.path)
+                if containsIOSparkle(destination) {
+                    findings.append(Finding(
+                        path: path, message: "Symbolic link destination '\(destination)' contains iOSparkle. Remove the link from the App Store build."
+                    ))
+                }
+                let target = try canonicalURL(entry)
+                if pathInside(target, root: app) == nil {
+                    findings.append(Finding(
+                        path: path, message: "Symbolic link destination '\(destination)' must resolve strictly inside the app bundle."
+                    ))
+                }
+            } catch {
+                findings.append(Finding(path: path, message: "Could not verify symbolic link containment: \(error.localizedDescription)"))
+            }
+        }
+        return findings
     }
 
     private func scanPlists(_ plists: [URL], in app: URL) -> [Finding] {
@@ -102,6 +144,7 @@ struct AppStoreAudit {
             let path = relativePath(entry, to: app)
             do {
                 let values = try entry.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+                // Bundle tree validation checks each link. The target file is scanned at its own path.
                 guard values.isRegularFile == true, values.isSymbolicLink == false else { return [] }
                 return try MachOScanner.scan(entry).map { hit in
                     Finding(path: path, message: "Found \(hit.count) raw byte match(es) for \(hit.marker). Remove the OTA code or strings and rebuild.",
@@ -289,6 +332,13 @@ private func isITMSScheme(_ value: Any) -> Bool {
     (value as? String)?.lowercased() == "itms-services"
 }
 
+private func containsIOSparkle(_ name: String) -> Bool {
+    let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]
+    if name.range(of: "iosparkle", options: options) != nil { return true }
+    let asciiFolded = name.utf8.map { (0x41...0x5A).contains($0) ? $0 + 0x20 : $0 }
+    return Data(asciiFolded).range(of: Data("iosparkle".utf8)) != nil
+}
+
 private func requireDirectory(_ url: URL) throws {
     let values = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
     guard values.isDirectory == true, values.isSymbolicLink == false else {
@@ -321,7 +371,8 @@ private func relativePath(_ url: URL, to root: URL) -> String {
 private func pathInside(_ url: URL, root: URL) -> String? {
     let rootComponents = root.pathComponents
     let components = url.pathComponents
-    guard components.count > rootComponents.count, components.starts(with: rootComponents) else { return nil }
+    guard components.count > rootComponents.count,
+          components.starts(with: rootComponents, by: { $0.utf8.elementsEqual($1.utf8) }) else { return nil }
     return components.dropFirst(rootComponents.count).joined(separator: "/")
 }
 
@@ -335,9 +386,11 @@ private func singleApp(in directory: URL) throws -> URL {
     return app
 }
 
-private func siblingDSYMs(of artifact: URL) throws -> [URL] {
+private func siblingDSYMs(of artifact: URL, matching names: Set<String>) throws -> [URL] {
     let parent = artifact.deletingLastPathComponent()
-    return try dsymBundles(in: parent) + dsymBundles(in: parent.appendingPathComponent("dSYMs"))
+    let candidates = try dsymBundles(in: parent) + dsymBundles(in: parent.appendingPathComponent("dSYMs"))
+    // Exact stems keep targets such as HostAppDev out of HostApp's audit.
+    return candidates.filter { names.contains($0.deletingPathExtension().lastPathComponent) }
 }
 
 private func dsymBundles(in directory: URL) throws -> [URL] {
@@ -377,7 +430,8 @@ private func children(of directory: URL) throws -> [URL] {
 
 private func walk(_ root: URL, skippingDSYMs: Bool = false) throws -> [URL] {
     var enumerationError: (any Error)?
-    guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil, errorHandler: { _, error in
+    let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey]
+    guard let enumerator = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, errorHandler: { _, error in
         enumerationError = error
         return false
     }) else {
