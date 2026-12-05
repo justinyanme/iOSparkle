@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="$description">
+  <title>$title</title>
+  <link rel="icon" href="${root}assets/sparkle.svg" type="image/svg+xml">
+  <script src="${root}assets/site.js"></script>
+  <link rel="stylesheet" href="${root}assets/site.css">
+</head>
+<body>
+  <header class="site-header">
+    <nav class="topbar" aria-label="Main navigation">
+      <a class="brand" href="$root">
+        <svg viewBox="0 0 1024 1024" aria-hidden="true">
+          <path d="M760 552v112a184 184 0 0 1-184 184H360a184 184 0 0 1-184-184V448a184 184 0 0 1 184-184h112" fill="none" stroke="currentColor" stroke-width="68" stroke-linecap="round"/>
+          <path class="sparkle" d="m716 152 44 116 116 44-116 44-44 116-44-116-116-44 116-44Z"/>
+        </svg>
+        iOSparkle
+      </a>
+      <a class="nav-docs" href="${root}docs/"$docs_current>Docs</a>
+      <button class="theme-toggle" type="button" aria-label="Toggle color theme" data-theme-toggle>
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>
+        </svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+        </svg>
+      </button>
+      <a class="nav-github" href="https://github.com/justinyanme/iOSparkle">GitHub</a>
+    </nav>
+  </header>
+  $main
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <p>Inspired by Sparkle for macOS; not affiliated with the Sparkle Project or Apple Inc.</p>
+      <div class="legal-links">
+        <a href="${root}LICENSE">Apache-2.0</a>
+        <a href="${root}TRADEMARKS.md">TRADEMARKS.md</a>
+      </div>
+    </div>
+  </footer>
+  <dialog class="copy-dialog" aria-labelledby="copy-dialog-title">
+    <form method="dialog">
+      <h2 id="copy-dialog-title">Copy manually</h2>
+      <label for="copy-value">Select and copy this text to your clipboard.</label>
+      <textarea id="copy-value" readonly rows="6"></textarea>
+      <button class="button" type="submit">Close</button>
+    </form>
+  </dialog>
+  <p class="visually-hidden" role="status" data-copy-status></p>
+</body>
+</html>
