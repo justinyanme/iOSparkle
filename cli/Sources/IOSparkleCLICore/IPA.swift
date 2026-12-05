@@ -92,14 +92,9 @@ struct IPA {
         let profile = try profileDecoder.decode(embedded)
         let devices = profile["ProvisionedDevices"] as? [String] ?? []
         let entitlements = profile["Entitlements"] as? [String: Any] ?? [:]
-        guard !devices.isEmpty || Self.isTrue(profile["ProvisionsAllDevices"]) || Self.isTrue(entitlements["get-task-allow"]) else {
+        guard !devices.isEmpty || isPlistTrue(profile["ProvisionsAllDevices"]) || isPlistTrue(entitlements["get-task-allow"]) else {
             throw CLIError("An App Store Distribution profile cannot be installed over itms-services://. Sign the IPA with Development or Ad Hoc provisioning.")
         }
-    }
-
-    private static func isTrue(_ value: Any?) -> Bool {
-        guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
-        return value.boolValue
     }
 
     private static func nonEmptyString(_ value: Any?) -> String? {
@@ -113,16 +108,23 @@ struct IPA {
     }
 }
 
+func isPlistTrue(_ value: Any?) -> Bool {
+    guard let value = value as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return false }
+    return value.boolValue
+}
+
 private extension URLResourceValues {
     var isRealDirectory: Bool { isDirectory == true && isSymbolicLink == false }
 }
 
 @discardableResult
-func runProcess(_ executable: String, _ arguments: [String], label: String) throws -> Data {
+func runProcess(
+    _ executable: String, _ arguments: [String], standardInput: FileHandle = .nullDevice, label: String
+) throws -> Data {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: executable)
     process.arguments = arguments
-    process.standardInput = FileHandle.nullDevice
+    process.standardInput = standardInput
 
     // Drain stdout as the subprocess runs. A file for stderr avoids blocking either pipe.
     let errorFile = FileManager.default.temporaryDirectory.appendingPathComponent("iosparkle-stderr-\(UUID())")
