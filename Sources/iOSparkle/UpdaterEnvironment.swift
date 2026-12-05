@@ -19,7 +19,7 @@ extension IOSparkleUpdater {
         var exitProcess: @MainActor (Int32) -> Void
 
         @MainActor
-        static func live(requestTimeout: TimeInterval) -> Self {
+        static func live(requestTimeout: TimeInterval, windowScenesOnly: Bool) -> Self {
             let session = makeFeedSession(requestTimeout: requestTimeout)
             let redirectDelegate = FeedRedirectDelegate()
             return Self(
@@ -32,11 +32,30 @@ extension IOSparkleUpdater {
                     false
                     #endif
                 },
-                sceneLifecycle: .live,
+                sceneLifecycle: .live(windowScenesOnly: windowScenesOnly),
                 bundleInfo: .init(bundle: .main),
                 runtimeEnvironment: .current,
                 dismissedStore: .userDefaults(.standard),
                 exitProcess: { Darwin.exit($0) }
+            )
+        }
+
+        @MainActor
+        static func preview(bundleId: String, version: String, build: Int, dismissedBuild: Int?) -> Self {
+            var dismissedBuild = dismissedBuild
+            return Self(
+                clock: .continuous,
+                fetcher: { _ in throw URLError(.cancelled) },
+                urlOpener: { _ in false },
+                sceneLifecycle: .init(
+                    observe: { _ in AnyCancellable {} },
+                    hasActiveWindowScene: { false },
+                    saveRestorationActivities: {}
+                ),
+                bundleInfo: .init(id: bundleId, version: version, build: build),
+                runtimeEnvironment: .current,
+                dismissedStore: .init(read: { _ in dismissedBuild }, write: { build, _ in dismissedBuild = build }),
+                exitProcess: { _ in }
             )
         }
 
@@ -85,7 +104,7 @@ extension IOSparkleUpdater {
             var hasActiveWindowScene: @MainActor () -> Bool
             var saveRestorationActivities: @MainActor () -> Void
 
-            static var live: Self {
+            static func live(windowScenesOnly: Bool) -> Self {
                 Self(
                     observe: { receive in
                         #if canImport(UIKit)
@@ -97,10 +116,11 @@ extension IOSparkleUpdater {
                         ]
                         let observers = events.map { name, event in
                             center.addObserver(forName: name, object: nil, queue: .main) { notification in
-                                guard let scene = notification.object as? UIWindowScene else { return }
+                                guard let scene = notification.object as? UIScene else { return }
                                 MainActor.assumeIsolated {
+                                    guard !windowScenesOnly || scene is UIWindowScene else { return }
                                     // willDeactivate can arrive before activationState changes.
-                                    if event == .activated || !activeWindowSceneExists(excluding: scene) {
+                                    if event == .activated || !activeSceneExists(windowScenesOnly: windowScenesOnly, excluding: scene) {
                                         receive(event)
                                     }
                                 }
@@ -113,7 +133,7 @@ extension IOSparkleUpdater {
                     },
                     hasActiveWindowScene: {
                         #if canImport(UIKit)
-                        activeWindowSceneExists()
+                        activeSceneExists(windowScenesOnly: windowScenesOnly)
                         #else
                         false
                         #endif
@@ -145,9 +165,10 @@ extension IOSparkleUpdater {
 
             #if canImport(UIKit)
             @MainActor
-            private static func activeWindowSceneExists(excluding leavingScene: UIWindowScene? = nil) -> Bool {
+            private static func activeSceneExists(windowScenesOnly: Bool, excluding leavingScene: UIScene? = nil) -> Bool {
                 UIApplication.shared.connectedScenes.contains { scene in
-                    scene is UIWindowScene && scene !== leavingScene && scene.activationState == .foregroundActive
+                    scene !== leavingScene && scene.activationState == .foregroundActive
+                        && (!windowScenesOnly || scene is UIWindowScene)
                 }
             }
             #endif
