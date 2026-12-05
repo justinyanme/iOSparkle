@@ -8,7 +8,7 @@ package enum Command {
       next-build      Determine the next build number for a Channel
       publish         Publish a release to a Channel
       verify          Verify a published release
-      audit-appstore  Run an App Store Audit on an archive or IPA
+      audit-appstore  Run an App Store Audit on an archive, IPA, or app bundle
     """
 
     package static func run(arguments: [String]) async -> Int32 {
@@ -24,7 +24,8 @@ package enum Command {
         _ arguments: [String],
         session: URLSessionConfiguration = .ephemeral,
         profileDecoder: any ProvisioningProfileDecoding = CMSProfileDecoder(),
-        remote: (any RemoteTransport)? = nil
+        remote: (any RemoteTransport)? = nil,
+        dsymSymbols: any DSYMSymbolReading = XcrunDSYMSymbolReader()
     ) async -> CommandResult {
         switch arguments {
         case [], ["--help"]:
@@ -40,31 +41,36 @@ package enum Command {
         }
         let flags = Array(arguments.dropFirst())
         if flags == ["--help"] { return .success(command.usage) }
-        if command == .auditAppStore {
-            return .failure("audit-appstore is not yet implemented.", code: 69)
-        }
         let options = Options(flags, command: command)
         let json = options.has("--json")
         do {
             if let error = options.error { throw error }
-            let channel = try ChannelURL(options.required("--channel-url"), requireHTTPS: command == .publish)
             switch command {
             case .nextBuild:
+                let channel = try ChannelURL(options.required("--channel-url"), requireHTTPS: false)
                 let http = try ChannelHTTP(options: options, configuration: session)
                 let result = try await http.nextBuild(channel: channel)
                 return try .success(json ? encodeJSON(result) : String(result.nextBuild))
             case .publish:
+                let channel = try ChannelURL(options.required("--channel-url"), requireHTTPS: true)
                 let publisher = try Publisher(
                     options: options, channel: channel, profileDecoder: profileDecoder, remote: remote
                 )
                 let result = try publisher.publish()
                 return try .success(json ? encodeJSON(result) : "Published \(result.bundleId) \(result.version) (\(result.build)) to \(result.destination)")
             case .verify:
+                let channel = try ChannelURL(options.required("--channel-url"), requireHTTPS: false)
                 let http = try ChannelHTTP(options: options, configuration: session)
                 let result = try await http.verify(channel: channel, localIPA: options["--ipa"])
                 return try .success(json ? encodeJSON(result) : "Verified \(result.bundleId) \(result.version) (\(result.build)), \(result.sizeBytes) bytes, SHA-256 \(result.sha256)")
             case .auditAppStore:
-                return .failure("audit-appstore is not yet implemented.", code: 69)
+                let audit = AppStoreAudit(profileDecoder: profileDecoder, symbolReader: dsymSymbols)
+                let report = try audit.run(path: options.required("--path"))
+                return try CommandResult(
+                    stdout: json ? encodeJSON(report) : report.humanReadable,
+                    stderr: nil,
+                    exitCode: report.passed ? 0 : 1
+                )
             }
         } catch {
             let message = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
@@ -130,7 +136,12 @@ enum Subcommand: String {
         case .verify:
             "Usage: iosparkle verify --channel-url <url> [--ipa <local.ipa>] [--header \"Key: Value\"]... [--timeout <seconds>] [--json]"
         case .auditAppStore:
-            "Usage: iosparkle audit-appstore <archive-or-ipa-path>"
+            """
+            Usage: iosparkle audit-appstore <archive-or-ipa-path> [--json]
+                   iosparkle audit-appstore --path <path> [--json]
+
+            Accepts an .xcarchive, .ipa, or .app. Use -- before a positional path starting with '-'.
+            """
         }
     }
 
@@ -144,7 +155,7 @@ enum Subcommand: String {
             ["--channel-url", "--ipa", "--out", "--ssh", "--ipa-url", "--manifest-url", "--commit",
              "--notes", "--notes-file", "--keep-builds", "--ssh-port", "--ssh-option"]
         case .auditAppStore:
-            []
+            ["--path"]
         }
     }
 }
@@ -157,13 +168,23 @@ struct Options {
         let switches: Set = command == .publish ? ["--json", "--force"] : ["--json"]
         let valueOptions = command.valueOptions
         let repeatable: Set = ["--header", "--ssh-option"]
+        var positionalOnly = false
         var remaining = arguments[...]
         while let argument = remaining.popFirst() {
+            if command == .auditAppStore && !positionalOnly && argument == "--" {
+                positionalOnly = true
+                continue
+            }
+            let isPath = command == .auditAppStore && (positionalOnly || !argument.hasPrefix("-"))
             let parts = argument.utf8.split(separator: 0x3D, maxSplits: 1, omittingEmptySubsequences: false)
-            let option = String(decoding: parts[0], as: UTF8.self)
-            let attached = parts.count == 2 ? String(decoding: parts[1], as: UTF8.self) : nil
+            let option = isPath ? "--path" : String(decoding: parts.first ?? argument.utf8[...], as: UTF8.self)
+            let attached = isPath ? argument : parts.dropFirst().first.map { String(decoding: $0, as: UTF8.self) }
             let optionValues: [String]
             if valueOptions.contains(option) {
+                if option == "--path", attached == nil, remaining.first?.hasPrefix("-") == true {
+                    error = error ?? UsageError("Missing value for --path.")
+                    continue
+                }
                 guard let value = attached ?? remaining.popFirst() else {
                     error = error ?? UsageError("Missing value for \(option).")
                     continue
