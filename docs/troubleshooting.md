@@ -54,7 +54,7 @@ The first thing to know about every item in this section: after the Host App han
 **Fix.** Give the app that receives OTA updates its own identifier ending in `.dev`, and publish a matching Channel.
 
 - Dual-Target: set `PRODUCT_BUNDLE_IDENTIFIER` of `MyAppDev` to `com.example.myapp.dev`.
-- Single-Target: set `PRODUCT_BUNDLE_IDENTIFIER[config=DevOTA] = com.example.myapp.dev`.
+- Single-Target: set `PRODUCT_BUNDLE_IDENTIFIER[config=Debug]` and `PRODUCT_BUNDLE_IDENTIFIER[config=DevOTA]` to `com.example.myapp.dev`.
 - The IPA's `CFBundleIdentifier`, the Feed's `bundleId`, and the manifest's `bundle-identifier` must all say `com.example.myapp.dev`. `iosparkle publish` derives all three from the IPA, so archiving the right target with the right configuration is enough.
 
 Both apps then coexist on the device, and every OTA update replaces the previous OTA build in place.

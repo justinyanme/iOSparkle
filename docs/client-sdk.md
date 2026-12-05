@@ -120,10 +120,10 @@ public struct Configuration: Sendable {
 | `throttleInterval` | `.seconds(30)` | Minimum time between two automatic checks, measured with `ContinuousClock` so the interval keeps counting while the device sleeps. Manual checks are never throttled. |
 | `requestTimeout` | `4` | Timeout in seconds for the Feed request. A timeout or offline device ends the check silently. |
 | `feedHeaders` | `nil` | Headers added to every `feed.json` request. The closure is called afresh for each request, so it can refresh a token. |
-| `presentsAutomaticAlert` | `true` | `false` turns off all built-in UI: the updater only updates `state`. |
+| `presentsAutomaticAlert` | `true` | `false` turns off the built-in automatic alert — the `UIAlertController` — and nothing else. The updater then only updates `state`. The Developer Updates components (`IOSparkleDebugSection`, `IOSparkleDebugView`, `IOSparkleDebugViewController`) are yours to embed and keep working. |
 | `allowsAutomaticChecksInDebugBuilds` | `false` | Set `true` to get automatic checks in a `DEBUG` build run from Xcode. |
-| `isBusy` | `nil` | Return `true` while the app is in a flow an alert must not interrupt. It is evaluated right before an alert would be presented. |
-| `customUpdatePresenter` | `nil` | Replaces the built-in alert. Called with the release and the updater. Takes priority over `presentsAutomaticAlert`. |
+| `isBusy` | `nil` | Return `true` while the app is in a flow an alert must not interrupt. It is the last of the four presentation gates, evaluated when an automatic check finds a newer installable build. It never changes `state`. |
+| `customUpdatePresenter` | `nil` | Replaces the built-in alert. Called with the release and the updater, after the same four presentation gates. Takes priority over `presentsAutomaticAlert`. |
 | `beforeExitForInstall` | `nil` | Runs after iOS accepts the install request and before the process exits. Flush state here. |
 | `exitHookTimeout` | `.seconds(2)` | How long `beforeExitForInstall` may take. See [Installing](#installing). |
 
@@ -159,7 +159,9 @@ In SwiftUI, `.iOSparkleUpdater(updater)` is `onAppear { updater.startAutomaticCh
 3. **Decide.** `state` becomes `.updateAvailable` or `.upToDate`, carrying the release and its `Installability`.
 4. **Present** (automatic checks only, and only for a newer, installable build): pass the gates, then call `customUpdatePresenter` if set, or show the built-in alert if `presentsAutomaticAlert`.
 
-The presentation gates, in order: the app is not installing, the process is not a test host, `isBusy?()` is not `true`, and the build is not the one dismissed with `Later`.
+The presentation gates run in this order, exactly as in the updater's `presentAutomaticUpdate(_:)`: the app is not installing (`!isInstalling`); the process is not a test host (`!isRunningTests()`); the build is not the one dismissed with **Later** (`dismissedBuild != release.build`); and `isBusy?() != true`. Only then is `customUpdatePresenter` called if it is set, or the built-in alert shown if `presentsAutomaticAlert` is `true`.
+
+The gates exist for automatic presentation only. `refreshNow()` and the Developer Updates components never consult them, and no gate changes `state`. One consequence matters for a headless UI: with `presentsAutomaticAlert` set to `false` and no `customUpdatePresenter`, the gates are still evaluated but nothing is presented either way, so `isBusy` has no observable effect — `state` becomes `.updateAvailable` regardless. A headless UI applies its own busy flag (see [Headless mode](#headless-mode)) or uses `customUpdatePresenter` to have the gates applied for it.
 
 ## Runtime matrix
 
@@ -237,7 +239,7 @@ Every built-in string exists in English, Simplified Chinese, and Traditional Chi
 
 ## Headless mode
 
-To draw your own UI, set `presentsAutomaticAlert` to `false` (or supply `customUpdatePresenter`). The updater then only maintains `state`; you present, dismiss, and install with the atomic methods:
+To draw your own UI, set `presentsAutomaticAlert` to `false` (or supply `customUpdatePresenter`). The updater then stops showing its own alert and only maintains `state` — the Developer Updates components, if you embed them, keep working — and you present, dismiss, and install with the atomic methods:
 
 | Method | Effect |
 | --- | --- |
@@ -256,12 +258,15 @@ import SwiftUI
 import iOSparkle
 
 @MainActor
-enum Updates {
-    static var busy = false  // your flows set this; an update is never offered while it is true
+final class AppFlow: ObservableObject {
+    @Published var busy = false  // your flows set this; the prompt below is never offered while it is true
+}
 
+@MainActor
+enum Updates {
     static let updater = IOSparkleUpdater(
         channelURL: URL(string: "https://ota.example.com/my-app-dev")!,
-        configuration: .init(presentsAutomaticAlert: false, isBusy: { busy })
+        configuration: .init(presentsAutomaticAlert: false)  // no built-in alert; `state` is all we observe
     )
 }
 
@@ -285,18 +290,14 @@ struct UpdatePrompt: View {
 
 struct RootView: View {
     @ObservedObject private var updater = Updates.updater
+    @StateObject private var flow = AppFlow()  // however your app owns its flow state
     @State private var offeredBuild: Int?
 
     var body: some View {
         ContentView()
             .iOSparkleUpdater(updater)
-            .onChange(of: updater.state) { state in
-                // Offer each newer installable build once, unless the user chose Later.
-                if case let .updateAvailable(release, .installable) = state,
-                   release.build != offeredBuild, release.build != updater.dismissedBuild {
-                    offeredBuild = release.build
-                }
-            }
+            .onChange(of: updater.state) { _ in offerIfNeeded() }
+            .onChange(of: flow.busy) { _ in offerIfNeeded() }
             .sheet(isPresented: Binding(get: { offeredRelease != nil }, set: { if !$0 { offeredBuild = nil } })) {
                 if let release = offeredRelease {
                     UpdatePrompt(
@@ -311,6 +312,15 @@ struct RootView: View {
             }
     }
 
+    // The prompt's own gates: a newer installable build, the app not busy, and this build neither
+    // offered already nor dismissed with Later. `isBusy` is not consulted here: with the built-in
+    // alert off and no custom presenter, `isBusy` gates nothing.
+    private func offerIfNeeded() {
+        guard case let .updateAvailable(release, .installable) = updater.state, !flow.busy,
+              release.build != offeredBuild, release.build != updater.dismissedBuild else { return }
+        offeredBuild = release.build
+    }
+
     private var offeredRelease: IOSparkleUpdater.Release? {
         guard case let .updateAvailable(release, .installable) = updater.state, release.build == offeredBuild
         else { return nil }
@@ -320,7 +330,24 @@ struct RootView: View {
 #endif
 ```
 
-`customUpdatePresenter` is the alternative for UIKit or for a prompt that does not need to be part of the view hierarchy: it receives the release and the updater, and runs only when an automatic check found a newer installable build that passed every gate.
+`customUpdatePresenter` is the alternative for UIKit, or for a prompt that does not need to be part of the view hierarchy. It is called by an automatic check that found a newer installable build, and only after the same four gates as the built-in alert — not installing, not a test host, the build not dismissed with **Later**, and `isBusy` not `true` — so those gates are applied for you. It is never called by `refreshNow()`.
+
+```swift
+@MainActor
+enum PromptQueue {
+    static var pendingUpdate: IOSparkleUpdater.Release?   // your UI observes this and shows its prompt
+}
+
+@MainActor
+enum Updates {
+    static let updater = IOSparkleUpdater(
+        channelURL: URL(string: "https://ota.example.com/my-app-dev")!,
+        configuration: .init(customUpdatePresenter: { release, _ in
+            PromptQueue.pendingUpdate = release   // keep the second argument if your prompt calls installUpdate() or dismissUpdate(build:)
+        })
+    )
+}
+```
 
 ## Installing
 

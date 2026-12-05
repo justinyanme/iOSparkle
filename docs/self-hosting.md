@@ -80,10 +80,12 @@ ota.example.com {
     root * /var/www/ota
     @plist path *.plist
     header @plist Content-Type "text/xml"
-    @ipa path *.ipa
-    header @ipa Content-Type "application/octet-stream"
+    header @plist Cache-Control "no-store"
     @feed path */feed.json
     header @feed Cache-Control "no-store"
+    @ipa path *.ipa
+    header @ipa Content-Type "application/octet-stream"
+    header @ipa Cache-Control "public, max-age=31536000, immutable"
     file_server
 }
 ```
@@ -133,8 +135,12 @@ ota.example.com {
     root * /var/www/ota
     @plist path *.plist
     header @plist Content-Type "text/xml"
+    header @plist Cache-Control "no-store"
+    @feed path */feed.json
+    header @feed Cache-Control "no-store"
     @ipa path *.ipa
     header @ipa Content-Type "application/octet-stream"
+    header @ipa Cache-Control "public, max-age=31536000, immutable"
     file_server
 }
 ```
@@ -172,12 +178,21 @@ The gate keeps no state beyond its secrets. The Feed and the packages are stored
 
 ### A complete presigner for Cloudflare Workers
 
-This Worker is dependency-free and about sixty lines of logic. It binds to the Channel's hostname, reads the Feed that `iosparkle publish --out` produced from a private R2 bucket, and mints SigV4 presigned package URLs itself.
+This Worker is dependency-free, about sixty lines of logic, and typechecks under `strict` TypeScript with `@cloudflare/workers-types`. It binds to the Channel's hostname, reads the Feed that `iosparkle publish --out` produced from a private R2 bucket, and mints SigV4 presigned package URLs itself.
 
 ```ts
 // iOSparkle private Channel: a stateless presigner (Cloudflare Workers, zero dependencies).
 // Publish with `iosparkle publish --channel-url https://ota.example.com/my-app-dev --out channel`,
 // then upload `channel/` into the private bucket under the key prefix `my-app-dev/`.
+interface Feed {
+  schemaVersion: number;
+  bundleId: string;
+  version: string;
+  build: number;
+  manifestURL?: string; // present in what this Worker serves; never usable in what it stores
+  [key: string]: unknown; // publishedAt, commit, minimumOSVersion, releaseNotes, sizeBytes, sha256, …
+}
+
 interface Env {
   FEED_TOKEN: string; // secret: Bearer token the Host App sends through Configuration.feedHeaders
   SIGNING_SECRET: string; // secret: HMAC-SHA-256 key for short-lived manifest.plist links
@@ -199,7 +214,8 @@ const hmac = (key: BufferSource, text: string) =>
     .then((imported) => crypto.subtle.sign("HMAC", imported, encoder.encode(text)));
 const sha256 = (text: string) => crypto.subtle.digest("SHA-256", encoder.encode(text));
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
-const xml = (text: string) => text.replace(/[&<>"']/g, (c) => `&${{ "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "apos" }[c]};`);
+const escapes: Record<string, string> = { "&": "amp", "<": "lt", ">": "gt", '"': "quot", "'": "apos" };
+const xml = (text: string) => text.replace(/[&<>"']/g, (c) => `&${escapes[c]};`);
 function equal(a: string, b: string) {
   // Compares every byte; never returns early on the first difference.
   const [x, y] = [encoder.encode(a), encoder.encode(b)];
@@ -231,7 +247,7 @@ export async function presignedGetObject(env: Env, key: string, ttlSeconds: numb
   return `${env.S3_ENDPOINT}${path}?${query}`;
 }
 
-function manifest(feed: { bundleId: string; version: string }, ipaURL: string, title: string) {
+function manifest(feed: Feed, ipaURL: string, title: string) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>items</key><array><dict>
@@ -245,7 +261,7 @@ export default {
     const url = new URL(request.url);
     const prefix = env.CHANNEL_PATH.replace(/\/$/, "");
     const noStore = { "Cache-Control": "no-store" };
-    const storedFeed = async () => (await env.BUCKET.get(`${prefix.slice(1)}/feed.json`))?.json();
+    const storedFeed = async () => (await env.BUCKET.get(`${prefix.slice(1)}/feed.json`))?.json<Feed>();
     if (url.pathname === `${prefix}/feed.json`) {
       // Stage 1: the Host App's URLSession, which is the only client that can send a header.
       if (!equal(request.headers.get("Authorization") ?? "", `Bearer ${env.FEED_TOKEN}`)) return new Response("Unauthorized", { status: 401, headers: noStore });

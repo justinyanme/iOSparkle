@@ -54,7 +54,7 @@ The package goes on the development variant only. The condition is defined for *
 ```yaml
 packages:
   iOSparkle:
-    url: https://github.com/OWNER/iOSparkle.git   # the iOSparkle repository: take the URL from its README
+    url: https://github.com/justinyanme/iOSparkle.git
     from: 0.1.0
 configs: { Debug: debug, Release: release }
 targets:
@@ -82,7 +82,7 @@ import ProjectDescription
 let project = Project(
     name: "MyApp",
     packages: [
-        .package(url: "https://github.com/OWNER/iOSparkle.git", .upToNextMajor(from: "0.1.0")),  // take the URL from the README
+        .package(url: "https://github.com/justinyanme/iOSparkle.git", .upToNextMajor(from: "0.1.0")),
     ],
     targets: [
         .target(                                   // ships to the App Store: no iOSparkle dependency
@@ -102,7 +102,7 @@ let project = Project(
 **Plain `.xcodeproj`** — the `xcodeproj` Ruby gem (`gem install xcodeproj`) edits the project file reliably. Link the package into the development target only:
 
 ```ruby
-# Usage: ruby add_iosparkle.rb MyApp.xcodeproj MyAppDev <repository URL from the README> 0.1.0
+# Usage: ruby add_iosparkle.rb MyApp.xcodeproj MyAppDev https://github.com/justinyanme/iOSparkle.git 0.1.0
 require 'xcodeproj'
 
 project_path, target_name, repository_url, minimum_version = ARGV
@@ -146,15 +146,27 @@ clone = lambda do |list|
   list.build_configurations << devota
 end
 
+# Adds the condition to a configuration, keeping every condition already there (DEBUG included),
+# and gives it the .dev bundle identifier.
+wire = lambda do |name|
+  settings = target.build_settings(name)
+  current = settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS']
+  conditions = current.nil? || current.to_s.strip.empty? ? ['$(inherited)'] : Array(current).flat_map { |value| value.to_s.split }
+  conditions << 'IOSPARKLE_ENABLED' unless conditions.include?('IOSPARKLE_ENABLED')
+  settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = conditions.join(' ')
+  settings['PRODUCT_BUNDLE_IDENTIFIER'] = dev_bundle_id
+end
+
 clone.call(project.build_configuration_list)
 project.targets.each { |t| clone.call(t.build_configuration_list) }
-target.build_settings('Debug')['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) IOSPARKLE_ENABLED'
-target.build_settings('DevOTA')['SWIFT_ACTIVE_COMPILATION_CONDITIONS'] = '$(inherited) IOSPARKLE_ENABLED'
-target.build_settings('DevOTA')['PRODUCT_BUNDLE_IDENTIFIER'] = dev_bundle_id
+wire.call('Debug')
+wire.call('DevOTA')
 target.build_settings('Release')['EXCLUDED_SOURCE_FILE_NAMES'] = 'iOSparkle.o'
 project.save
 puts "added DevOTA to #{target_name}"
 ```
+
+Every configuration that links iOSparkle leaves with the `.dev` bundle identifier — `Debug` included, because it fetches the Feed too — and with the condition appended to whatever conditions it already had.
 
 The settings, per pattern and configuration:
 
@@ -162,14 +174,14 @@ The settings, per pattern and configuration:
 | --- | --- | --- | --- |
 | Dual-Target, development target | `$(inherited) IOSPARKLE_ENABLED` | — | `$(inherited) IOSPARKLE_ENABLED` |
 | Dual-Target, shipping target | unchanged | — | unchanged — must not contain the condition |
-| Single-Target | `$(inherited) IOSPARKLE_ENABLED` | `IOSPARKLE_ENABLED`, bundle ID `.dev` | unchanged; `EXCLUDED_SOURCE_FILE_NAMES = iOSparkle.o` |
+| Single-Target | `IOSPARKLE_ENABLED` appended to the existing conditions (`DEBUG` stays), bundle ID `.dev` | `IOSPARKLE_ENABLED`, bundle ID `.dev` | unchanged; `EXCLUDED_SOURCE_FILE_NAMES = iOSparkle.o` |
 
 `iOSparkle.o` is the single object file Xcode builds from the package. Excluding it from `Release` leaves the configuration with nothing to link. Use the project's own development flag in place of `IOSPARKLE_ENABLED` wherever the word appears above.
 
 **Done when**
 - `xcodebuild -resolvePackageDependencies` — or `tuist generate` / `xcodegen generate` — succeeds;
 - `xcodebuild -showBuildSettings` lists the condition for every configuration of the development variant and for none of the shipping target;
-- the development variant's bundle identifier ends in `.dev`.
+- every configuration that links iOSparkle has a bundle identifier ending in `.dev` — in the Single-Target pattern that is `Debug` as well as `DevOTA`.
 
 ## 4. Wire the updater
 
@@ -272,49 +284,49 @@ xcodebuild -project MyApp.xcodeproj -scheme MyAppDev -configuration Release -sdk
 xcodebuild -project MyApp.xcodeproj -scheme MyApp -configuration Release -sdk iphoneos build CODE_SIGNING_ALLOWED=NO
 ```
 
-For the Single-Target pattern, use the one scheme with `-configuration DevOTA` and `-configuration Release`. Give both commands the same `-derivedDataPath build/DerivedData`; step 5 reuses it. If the shipping build fails here with `Undefined symbols` for iOSparkle symbols, some source is gated by `canImport(iOSparkle)`: return to step 3 and fix the condition.
+For the Single-Target pattern, use the one scheme with `-configuration DevOTA` and `-configuration Release`. If the shipping build fails here with `Undefined symbols` for iOSparkle symbols, some source is gated by `canImport(iOSparkle)`: return to step 3 and fix the condition. Step 5 is the authoritative check.
 
 ## 5. Pass the gate
 
-The gate is the App Store Audit, run adversarially: in a `DerivedData` that the development variant has already filled, against archives whose builds exited `0`. If `iosparkle` is not on `PATH`, build it from a checkout of the repository: `swift build -c release --package-path <checkout>/cli`.
+The gate is the App Store Audit, run adversarially: the development archive is built first, and the shipping archive is built beside it, in one products directory. Xcode normally gives each archive its own products directory, which would hide the module the development variant left behind; `CONFIGURATION_BUILD_DIR` puts every archive in the same one. If `iosparkle` is not on `PATH`, build it from a checkout of the repository: `swift build -c release --package-path <checkout>/cli`.
 
 ```sh
-DD=build/DerivedData
-rm -rf build/*.xcarchive build/MyApp-plain.app              # never audit a stale artifact
-X="xcodebuild -project MyApp.xcodeproj -sdk iphoneos -derivedDataPath $DD CODE_SIGNING_ALLOWED=NO"
+DD="$(pwd)/build/DerivedData"                  # absolute: package build steps run from the package's own directory
+PRODUCTS="$DD/Build/Products/iphoneos"         # one products directory for every archive
+archive() {
+  xcodebuild -quiet -project MyApp.xcodeproj -scheme "$1" -configuration "$2" \
+    -destination 'generic/platform=iOS' -derivedDataPath "$DD" -archivePath "build/$1-$2.xcarchive" \
+    CONFIGURATION_BUILD_DIR="$PRODUCTS" \
+    'DWARF_DSYM_FOLDER_PATH=$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)' \
+    CODE_SIGNING_ALLOWED=NO archive
+}
+rm -rf build/*.xcarchive                        # never audit a stale artifact
 
-$X -scheme MyAppDev -configuration Release build                                  # 1) contaminate the shared products directory
-$X -scheme MyAppDev -configuration Release archive -archivePath build/MyAppDev.xcarchive
-$X -scheme MyApp -configuration Release build                                     # 2) link probe: must build beside the dev products
-$X -scheme MyApp -configuration Release archive -archivePath build/MyApp.xcarchive
+archive MyAppDev Release                        # 1) leaves iOSparkle.swiftmodule and iOSparkle.o in $PRODUCTS
+archive MyApp Release                           # 2) compiles beside them: a bare canImport misfires right here
 ```
 
-Single-Target: one scheme, `-configuration DevOTA` for the first two commands and `-configuration Release` for the rest.
+Single-Target: one scheme — `archive MyApp DevOTA`, then `archive MyApp Release`. The `DWARF_DSYM_FOLDER_PATH` line keeps each archive's dSYMs where Xcode collects them, so the symbol check still runs.
 
-All four must exit `0`. A failed link step leaves an incomplete `.app` behind, and an audit of that leftover passes for the wrong reason. Then audit three artifacts:
+Both archives must exit `0` before anything is audited. A failed link step leaves an incomplete bundle behind, and an audit of that leftover passes for the wrong reason. Then audit both archives, which carry all five checks — a stripped binary and its dSYMs:
 
 ```sh
-cp -R "$DD/Build/Products/Release-iphoneos/MyApp.app" build/MyApp-plain.app && xcrun strip -D build/MyApp-plain.app/MyApp
-iosparkle audit-appstore build/MyApp-plain.app;  echo "plain build: exit $?"   # must print 0
-iosparkle audit-appstore build/MyApp.xcarchive;  echo "shipping: exit $?"       # must print 0
-iosparkle audit-appstore build/MyAppDev.xcarchive; echo "development: exit $?"  # must print a non-zero code
+iosparkle audit-appstore build/MyApp-Release.xcarchive;    echo "shipping: exit $?"     # must print 0
+iosparkle audit-appstore build/MyAppDev-Release.xcarchive; echo "development: exit $?"  # must print a non-zero code
 ```
-
-- The **plain-build audit** looks at the one artifact produced in the contaminated products directory — where a bare `canImport(iOSparkle)` does its damage — so it is the audit that catches that mistake. Strip the copy first, exactly as Xcode strips an archive: an unstripped `.app` still carries debug paths, and a checkout directory whose name contains `iosparkle` would trip the raw-byte check on harmless strings. Real residue survives stripping; debug paths do not.
-- The **archive audits** run with all five checks, because an archive's binary is stripped and its dSYMs are present.
 
 | Result | Meaning | Action |
 | --- | --- | --- |
-| plain build `0`, shipping `0`, development non-zero | Zero residue in both the shared build products and the archive, and the audit is not blind. | Done. |
+| shipping `0`, development non-zero | Zero residue in the archive that was compiled beside the development products, and the audit is not blind. | Done. |
 | shipping fails with `Found N raw byte match(es)` or `Found iOSparkle symbol` | iOSparkle code reached the shipping binary. | Look for a bare `#if canImport(iOSparkle)`, the condition set on the shipping configuration, the package linked to the shipping target, or — Single-Target — a missing or misspelled `EXCLUDED_SOURCE_FILE_NAMES`. Fix it in steps 3–4 and rerun the gate. |
 | shipping fails with `Remove itms-services from LSApplicationQueriesSchemes` | The shipping `Info.plist` declares the scheme. | Delete the declaration; iOSparkle does not need it. |
 | shipping fails with `Bundle entry name contains iOSparkle` | An iOSparkle framework or bundle is embedded in the shipping app. | Remove it from the shipping target's *Frameworks* and *Copy Bundle Resources*. |
 | shipping fails with `ProvisionedDevices is present` | A development-signed archive was audited. | Keep `CODE_SIGNING_ALLOWED=NO`, or archive with App Store signing. |
-| the plain-build audit fails while the shipping archive passes | Residue that only a shared products directory produces: the signature of a bare `#if canImport(iOSparkle)` in a `Release` build. | Replace the condition (steps 3–4), then rerun the gate. |
+| the shipping archive fails to build, with `Undefined symbols` for iOSparkle symbols | The same residue, caught one step earlier: the shipping target compiled iOSparkle code from the leftover module. | Replace the condition (steps 3–4), then rerun the gate. |
 | development passes | The development variant does not contain iOSparkle. | The condition is missing from the development configuration, or the updater code is not compiled in. Fix steps 3–4; the gate proves nothing until this archive fails. |
-| an `xcodebuild` step fails | Nothing may be audited yet. | Fix the build, delete the leftover artifacts, and rerun from the failing command. |
+| any other build failure | Nothing may be audited yet. | Fix the build, delete the leftover artifacts, and rerun the gate. |
 
-**Done when** the plain-build audit and the shipping audit print `0`, the development audit prints a non-zero code, and every build exited `0`.
+**Done when** the shipping audit prints `0` and the development audit prints a non-zero code, after both archives exited `0`.
 
 ## Report
 

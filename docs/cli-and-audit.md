@@ -254,36 +254,42 @@ With `--json`:
 
 ### Producing an archive worth auditing
 
-The audit can only vouch for the artifact it is given, so build that artifact adversarially: with the development variant built first, in the same `DerivedData`.
+The audit can only vouch for the artifact it is given, so build that artifact adversarially: the development archive first, and the shipping archive beside it in one products directory. Xcode normally gives each archive its own products directory, which would hide the `iOSparkle.swiftmodule` the development variant left behind; with one shared directory the shipping archive compiles right beside it, where a bare `canImport` misfires. `scripts/ci-verify-audit.sh` in this repository runs exactly this gate on the example projects.
 
 ```sh
-DD=build/DerivedData
-rm -rf build/*.xcarchive                                             # never audit a stale artifact
-X="xcodebuild -project MyApp.xcodeproj -sdk iphoneos -derivedDataPath $DD CODE_SIGNING_ALLOWED=NO"
+DD="$(pwd)/build/DerivedData"                  # absolute: package build steps run from the package's own directory
+PRODUCTS="$DD/Build/Products/iphoneos"         # one products directory for every archive
+archive() {
+  xcodebuild -quiet -project MyApp.xcodeproj -scheme "$1" -configuration Release \
+    -destination 'generic/platform=iOS' -derivedDataPath "$DD" -archivePath "build/$1.xcarchive" \
+    CONFIGURATION_BUILD_DIR="$PRODUCTS" \
+    'DWARF_DSYM_FOLDER_PATH=$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)' \
+    CODE_SIGNING_ALLOWED=NO archive
+}
+rm -rf build/*.xcarchive                       # never audit a stale artifact
 
-$X -scheme MyAppDev -configuration Release build                     # fills the shared products directory
-$X -scheme MyApp -configuration Release build                        # must still link: the plain-build probe
-$X -scheme MyAppDev -configuration Release archive -archivePath build/MyAppDev.xcarchive
-$X -scheme MyApp -configuration Release archive -archivePath build/MyApp.xcarchive
+archive MyAppDev                               # leaves iOSparkle.swiftmodule and iOSparkle.o in $PRODUCTS
+archive MyApp                                  # compiles beside them
 
 iosparkle audit-appstore build/MyApp.xcarchive        # must exit 0
 iosparkle audit-appstore build/MyAppDev.xcarchive     # positive control: must exit non-zero
 ```
 
-Four rules make the result meaningful:
+Five rules make the result meaningful:
 
-- **Every build must exit `0` before anything is audited.** A failed link step leaves an incomplete `.app` behind, and an audit of that leftover passes for the wrong reason.
-- **Delete stale archives first**, and audit the `.xcarchive` rather than an exported `.ipa`, so the dSYM symbol check runs.
+- **Both archives must exit `0` before anything is audited.** A failed link step leaves an incomplete bundle behind, and an audit of that leftover passes for the wrong reason.
+- **Delete stale archives first**, and audit the `.xcarchive` rather than an exported `.ipa`, so the dSYM symbol check runs. The `DWARF_DSYM_FOLDER_PATH` line keeps each archive's dSYMs collectable even with the shared products directory.
 - **Keep the positive control.** Auditing the development archive must fail. If it passes, the audit is blind, and a passing shipping audit proves nothing.
-- **A bare `.app` is not an archive.** The `.app` in `Build/Products` from a plain build is unstripped, so it still carries debug paths: a checkout directory whose name contains `iosparkle` makes the raw-byte check fail on harmless strings. To audit a plain build — the only artifact produced in the shared products directory, and the one a bare `canImport` corrupts — strip a copy first, as Xcode does for archives: `cp -R MyApp.app /tmp/MyApp.app && xcrun strip -D /tmp/MyApp.app/MyApp`. Real residue survives stripping; debug paths do not.
+- **Share the products directory, with an absolute path.** `CONFIGURATION_BUILD_DIR` is what makes the gate honest: without it each archive compiles in its own directory and never sees the leftover module. The path must be absolute, because a local package's build steps run from the package's own directory and would resolve a relative path against it.
+- **Audit archives, not a bare `.app`.** An archive's binary is stripped and its dSYMs are present, so all five checks run. An unstripped `.app` from a plain build still carries debug paths, and a checkout directory whose name contains `iosparkle` would trip the raw-byte check on harmless strings.
 
 ### In CI
 
 ```sh
 set -eu
 CHANNEL=https://ota.example.com/my-app-dev
-DD=build/DerivedData
-X="xcodebuild -project MyApp.xcodeproj -sdk iphoneos -derivedDataPath $DD"
+DD="$(pwd)/build/DerivedData"                  # absolute: CONFIGURATION_BUILD_DIR below must be too
+X="xcodebuild -project MyApp.xcodeproj -derivedDataPath $DD"
 BUILD=$(iosparkle next-build --channel-url "$CHANNEL")
 
 # Publish the development build.
@@ -295,14 +301,18 @@ iosparkle publish --ipa build/MyAppDev/MyAppDev.ipa --channel-url "$CHANNEL" \
 # upload ./channel/* to the Channel, then:
 iosparkle verify --channel-url "$CHANNEL" --ipa build/MyAppDev/MyAppDev.ipa
 
-# Gate the App Store build.
-$X -scheme MyAppDev -configuration Release build CODE_SIGNING_ALLOWED=NO     # fill the shared products directory
-$X -scheme MyApp -configuration Release build CODE_SIGNING_ALLOWED=NO        # must still link
-cp -R "$DD/Build/Products/Release-iphoneos/MyApp.app" build/MyApp-plain.app && xcrun strip -D build/MyApp-plain.app/MyApp
-iosparkle audit-appstore build/MyApp-plain.app                              # the plain build, stripped
-$X -scheme MyApp -configuration Release archive -archivePath build/MyApp.xcarchive CODE_SIGNING_ALLOWED=NO
+# Gate the App Store build: both archives in one products directory, development first.
+PRODUCTS="$DD/Build/Products/iphoneos"
+archive() {
+  xcodebuild -quiet -project MyApp.xcodeproj -scheme "$1" -configuration Release -derivedDataPath "$DD" \
+    -destination 'generic/platform=iOS' -archivePath "build/$2.xcarchive" CONFIGURATION_BUILD_DIR="$PRODUCTS" \
+    'DWARF_DSYM_FOLDER_PATH=$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)' CODE_SIGNING_ALLOWED=NO archive
+}
+rm -rf build/MyApp.xcarchive build/MyAppDev-gate.xcarchive
+archive MyAppDev MyAppDev-gate
+archive MyApp MyApp
 iosparkle audit-appstore build/MyApp.xcarchive                              # must exit 0
-iosparkle audit-appstore build/MyAppDev.xcarchive && exit 1 || true         # positive control: must fail
+iosparkle audit-appstore build/MyAppDev-gate.xcarchive && exit 1 || true    # positive control: must fail
 ```
 
-The two directions of the check belong together and run on every pull request: the shipping archive must pass, and the development archive must fail.
+The two directions of the check belong together and run on every pull request: the shipping archive must pass, and the development archive must fail. `scripts/ci-verify-audit.sh` does this for the two example projects in `Examples/`.
