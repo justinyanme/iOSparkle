@@ -14,6 +14,24 @@ public final class IOSparkleUpdater: ObservableObject {
         public let releaseNotes: String?
         public let sizeBytes: Int64?
         public let sha256: String?
+
+        /// Creates release metadata, including sample releases for Settings previews.
+        public init(
+            bundleId: String, version: String, build: Int, manifestURL: URL, publishedAt: Date? = nil,
+            commit: String? = nil, minimumOSVersion: String? = nil, releaseNotes: String? = nil,
+            sizeBytes: Int64? = nil, sha256: String? = nil
+        ) {
+            self.bundleId = bundleId
+            self.version = version
+            self.build = build
+            self.manifestURL = manifestURL
+            self.publishedAt = publishedAt
+            self.commit = commit
+            self.minimumOSVersion = minimumOSVersion
+            self.releaseNotes = releaseNotes
+            self.sizeBytes = sizeBytes
+            self.sha256 = sha256
+        }
     }
 
     public enum Installability: Sendable, Equatable {
@@ -94,7 +112,8 @@ public final class IOSparkleUpdater: ObservableObject {
     public var localBuild: Int? { environment.bundleInfo.build }
     public var dismissedBuild: Int? { environment.dismissedStore.read(dismissalKey) }
 
-    /// The built-in presenter is installed by the UI layer.
+    var localBundleId: String? { environment.bundleInfo.id }
+    let isPreview: Bool
     var automaticUpdatePresenter: (@MainActor (Release, IOSparkleUpdater) -> Void)?
 
     private let configuration: Configuration
@@ -122,16 +141,42 @@ public final class IOSparkleUpdater: ObservableObject {
         self.init(
             channelURL: channelURL,
             configuration: configuration,
-            environment: .live(requestTimeout: configuration.requestTimeout)
+            environment: .live(requestTimeout: configuration.requestTimeout, windowScenesOnly: configuration.presentsAutomaticAlert)
         )
+        #if canImport(UIKit)
+        if configuration.presentsAutomaticAlert, configuration.customUpdatePresenter == nil {
+            automaticUpdatePresenter = AutomaticUpdateAlert.present
+        }
+        #endif
     }
 
-    init(channelURL: URL, configuration: Configuration, environment: Environment) {
+    init(channelURL: URL, configuration: Configuration, environment: Environment, previewState: State? = nil) {
         let directory = channelURL.absoluteURL.appendingPathComponent("", isDirectory: true)
         self.channelURL = directory
         self.configuration = configuration
         self.environment = environment
+        isPreview = previewState != nil
         dismissalKey = "iOSparkle.dismissedBuild.\(environment.bundleInfo.id ?? "").\(directory.absoluteString)"
+        if let previewState { state = previewState }
+    }
+
+    /// Creates an isolated updater whose state stays seeded when checked.
+    public static func preview(
+        state: State,
+        channelURL: URL = URL(string: "https://ota.example.com/app-dev/")!,
+        localVersion: String = "1.0.0",
+        localBuild: Int = 100,
+        dismissedBuild: Int? = nil
+    ) -> IOSparkleUpdater {
+        IOSparkleUpdater(
+            channelURL: channelURL,
+            configuration: .init(presentsAutomaticAlert: false),
+            environment: .preview(
+                bundleId: state.release?.bundleId ?? "com.example.app.dev",
+                version: localVersion, build: localBuild, dismissedBuild: dismissedBuild
+            ),
+            previewState: state
+        )
     }
 
     deinit {
@@ -139,7 +184,7 @@ public final class IOSparkleUpdater: ObservableObject {
     }
 
     public func startAutomaticChecks() {
-        guard sceneObservation == nil else { return }
+        guard !isPreview, sceneObservation == nil else { return }
         sceneObservation = environment.sceneLifecycle.observe { [weak self] event in
             switch event {
             case .activated:
@@ -164,7 +209,9 @@ public final class IOSparkleUpdater: ObservableObject {
     /// Refreshes the Feed immediately without invoking automatic presentation.
     @discardableResult
     public func refreshNow() async -> Release? {
-        guard !Task.isCancelled, let (id, result) = beginCheck(isAutomatic: false) else { return nil }
+        guard !Task.isCancelled else { return nil }
+        if isPreview { return state.release }
+        guard let (id, result) = beginCheck(isAutomatic: false) else { return nil }
         var iterator = result.makeAsyncIterator()
         let release = await iterator.next()
         if Task.isCancelled {
@@ -177,6 +224,12 @@ public final class IOSparkleUpdater: ObservableObject {
     }
 
     public func installability(for release: Release) -> Installability {
+        if isPreview, state.release == release {
+            switch state {
+            case let .updateAvailable(_, installability), let .upToDate(_, installability): return installability
+            default: break
+            }
+        }
         if environment.runtimeEnvironment.isSimulator {
             return .simulatorUnsupported
         }
@@ -379,5 +432,15 @@ public final class IOSparkleUpdater: ObservableObject {
             timeoutTask.cancel()
             hookTask.cancel()
         }.value
+    }
+}
+
+extension IOSparkleUpdater.State {
+    var release: IOSparkleUpdater.Release? {
+        switch self {
+        case let .updateAvailable(release, _): release
+        case let .upToDate(release, _): release
+        case .idle, .checking, .unavailable: nil
+        }
     }
 }
