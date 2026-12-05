@@ -14,4 +14,4 @@ status: accepted
    - v0.1 必须全部通过：① 真机自动弹窗、`Later` 单构建抑制、设置页重装、点取消留原处、点安装保存场景恢复 + 刷盘日志 + `exit(0)` 原地升级；② `Shepherd` 正式版归档同时通过自身 `release-gate.py` 与 `iosparkle audit-appstore`；③ 空上下文 Agent 盲测（仅输入 `/agent/channel-spec.md` 与 `iosparkle-integrate` Skill 即可零追问完成接入与静态发布实现）。
 3. **单仓极简发布流水线与转 Public 四项清查清单**：
    - 推送 `v*` Tag 时自动编译 `iosparkle` macOS 通用二进制，经 `Developer ID Application` 签名与 `xcrun notarytool` 公证后随 `SHA256SUMS` 发布至 GitHub Release，并自动部署官网静态产物（v0.1 不额外维护独立 `homebrew-tap` 第二仓库）。
-   - 切换仓库为 Public 前逐项清查：① 根目录就位 `LICENSE`（`Apache-2.0`）、`TRADEMARKS.md` 与非官方关联声明；② 全量 Git 历史扫描确认零内网 IP、零个人测试域名（如 `test.justinyan.app`）、零凭据残留；③ 无鉴权环境实测 `https://github.com/justinyanme/iOSparkle.git` SwiftPM 拉取与官网 `/llms.txt` 可达性；④ 就位 GitHub Issues 与 Release 页面配置。
+   - 切换仓库为 Public 前逐项清查：① 根目录就位 `LICENSE`（`Apache-2.0`）、`TRADEMARKS.md` 与非官方关联声明；② 全量 Git 历史扫描确认零内网 IP、零个人测试域名、零凭据残留；③ 无鉴权环境实测 `https://github.com/justinyanme/iOSparkle.git` SwiftPM 拉取与官网 `/llms.txt` 可达性；④ 就位 GitHub Issues 与 Release 页面配置。
