@@ -1,0 +1,264 @@
+import Foundation
+import Testing
+@testable import iOSparkle
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct UpdaterLifecycleTests {
+    @Test func releaseDeviceChecksOnActivationAndThrottlesForThirtySeconds() async throws {
+        let harness = UpdaterHarness()
+        var presentedBuilds: [Int] = []
+        let updater = harness.makeUpdater(.init(customUpdatePresenter: { release, source in
+            #expect(source.state == .updateAvailable(release, .installable))
+            presentedBuilds.append(release.build)
+        }))
+        updater.startAutomaticChecks()
+        updater.startAutomaticChecks()
+        #expect(harness.observationCount == 1)
+        #expect(harness.requests.isEmpty)
+
+        harness.observer?(.activated)
+        harness.observer?(.activated)
+        #expect(updater.state == .checking)
+        await waitForCheck(updater)
+        #expect(harness.requests.count == 1)
+        #expect(presentedBuilds == [118])
+
+        harness.clock.advance(by: .seconds(29))
+        harness.observer?(.activated)
+        #expect(updater.state != .checking)
+        #expect(try #require(await updater.refreshNow()).build == 118)
+        #expect(harness.requests.count == 2)
+        #expect(presentedBuilds == [118])
+
+        harness.clock.advance(by: .seconds(1))
+        harness.observer?(.activated)
+        #expect(updater.state == .checking)
+        await waitForCheck(updater)
+        #expect(harness.requests.count == 3)
+        #expect(presentedBuilds == [118, 118])
+        updater.stopAutomaticChecks()
+        updater.stopAutomaticChecks()
+        #expect(harness.observer == nil)
+        updater.startAutomaticChecks()
+        #expect(harness.observationCount == 2)
+    }
+
+    @Test func automaticFailuresPreserveTheLastKnownState() async throws {
+        let harness = UpdaterHarness()
+        var presentations = 0
+        let updater = harness.makeUpdater(.init(throttleInterval: .zero, customUpdatePresenter: { _, _ in
+            presentations += 1
+        }))
+        updater.startAutomaticChecks()
+        harness.statusCode = 500
+        harness.observer?(.activated)
+        #expect(updater.state == .checking)
+        await waitForCheck(updater)
+        #expect(updater.state == .idle)
+        #expect(presentations == 0)
+
+        harness.statusCode = 200
+        let release = try #require(await updater.refreshNow())
+        harness.data = UpdaterHarness.feed(schemaVersion: 2)
+        harness.observer?(.activated)
+        await waitForCheck(updater)
+        #expect(updater.state == .updateAvailable(release, .installable))
+        #expect(presentations == 0)
+        #expect(await updater.refreshNow() == nil)
+        #expect(updater.state == .unavailable)
+    }
+
+    @Test(arguments: [false, true])
+    func debugDeviceRequiresOverrideForAutomaticChecks(allowsAutomaticChecks: Bool) async {
+        let harness = UpdaterHarness()
+        harness.runtime.isDebugBuild = true
+        var presentations = 0
+        let updater = harness.makeUpdater(.init(
+            allowsAutomaticChecksInDebugBuilds: allowsAutomaticChecks,
+            customUpdatePresenter: { _, _ in presentations += 1 }
+        ))
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        #expect(updater.state == (allowsAutomaticChecks ? .checking : .idle))
+        await waitForCheck(updater)
+        #expect(harness.requests.count == (allowsAutomaticChecks ? 1 : 0))
+        #expect(presentations == (allowsAutomaticChecks ? 1 : 0))
+
+        #expect(await updater.refreshNow() != nil)
+        #expect(await updater.installUpdate())
+        #expect(harness.events == ["open", "restore", "exit:0"])
+    }
+
+    @Test(arguments: [116, 118])
+    func simulatorExposesMetadataWithSimulatorTakingPrecedence(build: Int) async throws {
+        let harness = UpdaterHarness()
+        harness.runtime.isDebugBuild = true
+        harness.runtime.isSimulator = true
+        harness.data = UpdaterHarness.feed(build: build, minimumOSVersion: "99.0")
+        let updater = harness.makeUpdater(.init(
+            allowsAutomaticChecksInDebugBuilds: true,
+            customUpdatePresenter: { _, _ in Issue.record("Unexpected simulator presentation") }
+        ))
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        #expect(updater.state == .idle)
+        #expect(harness.requests.isEmpty)
+
+        let release = try #require(await updater.refreshNow())
+        #expect(updater.installability(for: release) == .simulatorUnsupported)
+        let expected: Updater.State = build > 117
+            ? .updateAvailable(release, .simulatorUnsupported)
+            : .upToDate(release, .simulatorUnsupported)
+        #expect(updater.state == expected)
+        #expect(await !updater.installUpdate())
+        #expect(harness.events.isEmpty)
+    }
+
+    @Test(arguments: [118, 117])
+    func incompatibleDeviceKeepsMetadataAndSuppressesPresentationAndInstall(build: Int) async throws {
+        let harness = UpdaterHarness()
+        harness.runtime.operatingSystemVersion = .init(majorVersion: 16, minorVersion: 7, patchVersion: 2)
+        harness.data = UpdaterHarness.feed(build: build, minimumOSVersion: "17.0")
+        let updater = harness.makeUpdater(.init(customUpdatePresenter: { _, _ in
+            Issue.record("Unexpected presentation for an incompatible OS")
+        }))
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        #expect(updater.state == .checking)
+        await waitForCheck(updater)
+        #expect(harness.requests.count == 1)
+        let automaticState = updater.state
+        let release = try #require(await updater.refreshNow())
+        let installability = Updater.Installability.incompatibleOS(minimumVersion: "17.0")
+        let expected: Updater.State = build > 117 ? .updateAvailable(release, installability) : .upToDate(release, installability)
+        #expect(automaticState == expected)
+        #expect(updater.state == expected)
+        #expect(await !updater.installUpdate())
+        #expect(harness.events.isEmpty)
+    }
+
+    @Test(arguments: [("17.0.0", true), ("17.0", true), ("17.0.1", false), ("16.10.2", true), ("17..0", false)])
+    func comparesNumericOSComponents(minimumVersion: String, supported: Bool) async throws {
+        let harness = UpdaterHarness()
+        harness.data = UpdaterHarness.feed(minimumOSVersion: minimumVersion)
+        let updater = harness.makeUpdater()
+        let release = try #require(await updater.refreshNow())
+        let expected: Updater.Installability = supported ? .installable : .incompatibleOS(minimumVersion: minimumVersion)
+        #expect(updater.installability(for: release) == expected)
+    }
+
+    @Test func detectsXCTestAndSilencesAutomaticWorkInTheTestHost() async {
+        let runtime = Updater.Environment.RuntimeEnvironment.self
+        #expect(!runtime.detectsTests(environment: [:], hasXCTestCase: false))
+        #expect(runtime.detectsTests(environment: ["XCTestConfigurationFilePath": ""], hasXCTestCase: false))
+        #expect(runtime.detectsTests(environment: [:], hasXCTestCase: true))
+
+        let harness = UpdaterHarness()
+        harness.runtime.isRunningTests = runtime.detectsTests(environment: ["XCTestConfigurationFilePath": "test.xctest"], hasXCTestCase: false)
+        let updater = harness.makeUpdater(.init(
+            allowsAutomaticChecksInDebugBuilds: true,
+            customUpdatePresenter: { _, _ in Issue.record("Unexpected test host presentation") }
+        ))
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        #expect(updater.state == .idle)
+        #expect(harness.requests.isEmpty)
+        #expect(await updater.refreshNow() != nil)
+    }
+
+    @Test func automaticPresentationSupportsHeadlessBuiltInAndCustomModes() async {
+        let harness = UpdaterHarness()
+        var presentations: [String] = []
+        let headless = harness.makeUpdater(.init(presentsAutomaticAlert: false))
+        headless.automaticUpdatePresenter = { _, _ in presentations.append("built-in") }
+        headless.startAutomaticChecks()
+        harness.observer?(.activated)
+        await waitForCheck(headless)
+        #expect(presentations.isEmpty)
+        if case let .updateAvailable(release, .installable) = headless.state {
+            #expect(release.build == 118)
+        } else {
+            Issue.record("Expected an available update")
+        }
+        headless.stopAutomaticChecks()
+
+        let builtIn = harness.makeUpdater(.init(throttleInterval: .zero))
+        builtIn.automaticUpdatePresenter = { _, _ in presentations.append("built-in") }
+        builtIn.startAutomaticChecks()
+        harness.data = UpdaterHarness.feed(build: 117)
+        harness.observer?(.activated)
+        await waitForCheck(builtIn)
+        #expect(presentations.isEmpty)
+        harness.data = UpdaterHarness.feed()
+        harness.observer?(.activated)
+        await waitForCheck(builtIn)
+        #expect(presentations == ["built-in"])
+        builtIn.stopAutomaticChecks()
+
+        for presentsAutomaticAlert in [false, true] {
+            let custom = harness.makeUpdater(.init(
+                presentsAutomaticAlert: presentsAutomaticAlert,
+                customUpdatePresenter: { _, _ in presentations.append("custom") }
+            ))
+            custom.automaticUpdatePresenter = { _, _ in Issue.record("Custom presenters take priority") }
+            custom.startAutomaticChecks()
+            harness.observer?(.activated)
+            await waitForCheck(custom)
+            custom.stopAutomaticChecks()
+        }
+        #expect(presentations == ["built-in", "custom", "custom"])
+    }
+
+    @Test func dismissalsPersistPerChannelAndBundleAndSkipOnlyTheDismissedBuild() async {
+        let suite = "iOSparkleTests.\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let harness = UpdaterHarness()
+        harness.dismissalStore = .userDefaults(defaults)
+        var original: Updater? = harness.makeUpdater()
+        original?.dismissUpdate(build: 118)
+        original = nil
+
+        harness.isBusy = true
+        var presented: [Int] = []
+        harness.dismissalStore = .userDefaults(UserDefaults(suiteName: suite)!)
+        let updater = harness.makeUpdater(.init(
+            throttleInterval: .zero,
+            isBusy: { harness.isBusy },
+            customUpdatePresenter: { release, _ in presented.append(release.build) }
+        ))
+        #expect(updater.dismissedBuild == 118)
+        harness.channelURL = URL(string: "https://ota.example.test/another-channel")!
+        #expect(harness.makeUpdater().dismissedBuild == nil)
+        harness.channelURL = UpdaterHarness.channel.appendingPathComponent("", isDirectory: true)
+        #expect(harness.makeUpdater().dismissedBuild == 118)
+        harness.bundleInfo.id = "com.example.other.dev"
+        #expect(harness.makeUpdater().dismissedBuild == nil)
+        harness.bundleInfo.id = UpdaterHarness.bundleId
+
+        updater.startAutomaticChecks()
+        harness.observer?(.activated)
+        await waitForCheck(updater)
+        #expect(presented.isEmpty)
+        harness.data = UpdaterHarness.feed(build: 119)
+        harness.observer?(.activated)
+        await waitForCheck(updater)
+        #expect(presented.isEmpty)
+        harness.isBusy = false
+        harness.observer?(.activated)
+        await waitForCheck(updater)
+        #expect(presented == [119])
+
+        harness.data = UpdaterHarness.feed()
+        harness.observer?(.activated)
+        await waitForCheck(updater)
+        #expect(presented == [119])
+        updater.resetDismissedUpdate()
+        #expect(updater.dismissedBuild == nil)
+        #expect(harness.makeUpdater().dismissedBuild == nil)
+        harness.observer?(.activated)
+        await waitForCheck(updater)
+        #expect(presented == [119, 118])
+    }
+}
