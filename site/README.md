@@ -16,7 +16,13 @@ GitHub Pages serves the build at the project path or a custom domain. Set the
 Pages source to **GitHub Actions** and allow `v*` tags in the `github-pages`
 environment if it restricts deployments. The release workflow deploys on tag
 pushes when Pages is configured for Actions. For Cloudflare Workers Static
-Assets, deploy with Wrangler using `site/wrangler.jsonc`.
+Assets, deploy to `https://iosparkle.justinyan.app/` with Wrangler using
+`site/wrangler.jsonc`:
+
+```sh
+python3 site/build.py
+npx --yes wrangler deploy --config site/wrangler.jsonc
+```
 
 Run `./scripts/verify-site.sh` to check every built page's links and raw mirrors.
 Impeccable scans the shared assets, homepage, docs index, and Quickstart on disk.

@@ -2,6 +2,8 @@
 
 iOSparkle provides over-the-air update discovery and installation for non-App Store development builds of iOS and iPadOS apps.
 
+Documentation is published at [iosparkle.justinyan.app](https://iosparkle.justinyan.app/), with an agent index at [`/llms.txt`](https://iosparkle.justinyan.app/llms.txt).
+
 The root Swift package exports one dependency-free, resource-free library target. A **Host App** links it only in development builds and gates imports and calls with an explicit compilation condition such as `IOSPARKLE_ENABLED`. An **App Store Audit** verifies that the App Store distribution artifact contains zero self-update code or metadata.
 
 The standalone Swift package in `cli/` builds the `iosparkle` command-line tool for macOS. Its planned commands allocate build numbers, publish and verify releases, and run the App Store Audit. Use `swift run --package-path cli iosparkle --help` to see the commands.
