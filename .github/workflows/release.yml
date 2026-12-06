@@ -2,8 +2,11 @@
 #   MACOS_CERT_P12_BASE64   Base64 PKCS#12 with a Developer ID Application certificate and its private key
 #   MACOS_CERT_PASSWORD     Password for the PKCS#12
 #   APPLE_TEAM_ID           Developer team that owns the signing identity
-#   NOTARY_APPLE_ID         Apple Account email authorized to notarize for that team
+#   NOTARY_APPLE_ID         Apple Account email (or set ASC_KEY_ID/ASC_ISSUER_ID/ASC_KEY_BASE64)
 #   NOTARY_APPLE_PASSWORD   App-specific password for the Apple Account
+#   ASC_KEY_ID              Optional App Store Connect API key ID (preferred alternative to Apple ID)
+#   ASC_ISSUER_ID           Optional App Store Connect API issuer ID
+#   ASC_KEY_BASE64          Optional Base64 AuthKey .p8 contents
 #
 # A manual run validates the current ref or the supplied existing v* tag.
 # unsigned_dry_run permits a local-style build from a branch without credentials.
@@ -70,6 +73,20 @@ jobs:
           ref: ${{ steps.ref.outputs.checkout }}
           persist-credentials: false
 
+      - name: Check existing release for tag
+        id: existing
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Test Swift packages and build the site
         run: |
           swift test
@@ -77,6 +94,7 @@ jobs:
           python3 site/build.py
 
       - name: Build universal CLI
+        if: ${{ steps.existing.outputs.already_published != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -96,7 +114,7 @@ jobs:
           done
 
       - name: Sign, notarize, and assess the CLI
-        if: ${{ github.event_name != 'workflow_dispatch' || !inputs.unsigned_dry_run }}
+        if: ${{ steps.existing.outputs.already_published != 'true' && (github.event_name != 'workflow_dispatch' || !inputs.unsigned_dry_run) }}
         shell: bash
         env:
           MACOS_CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
@@ -104,14 +122,28 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
           NOTARY_APPLE_PASSWORD: ${{ secrets.NOTARY_APPLE_PASSWORD }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
         run: |
           set -euo pipefail
-          for secret in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD APPLE_TEAM_ID NOTARY_APPLE_ID NOTARY_APPLE_PASSWORD; do
+          for secret in MACOS_CERT_P12_BASE64 MACOS_CERT_PASSWORD APPLE_TEAM_ID; do
             if [[ -z "${!secret}" ]]; then
               echo "::error::Missing signing secret $secret."
               exit 1
             fi
           done
+          if [[ -n "$ASC_KEY_ID" || -n "$ASC_ISSUER_ID" || -n "$ASC_KEY_BASE64" ]]; then
+            for secret in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_BASE64; do
+              if [[ -z "${!secret}" ]]; then
+                echo "::error::Partial App Store Connect notarization secret configuration ($secret missing)."
+                exit 1
+              fi
+            done
+          elif [[ -z "$NOTARY_APPLE_ID" || -z "$NOTARY_APPLE_PASSWORD" ]]; then
+            echo "::error::Provide either ASC_KEY_ID/ASC_ISSUER_ID/ASC_KEY_BASE64 or NOTARY_APPLE_ID/NOTARY_APPLE_PASSWORD."
+            exit 1
+          fi
 
           search_list=$(security list-keychains -d user)
           keychain_entry='^[[:space:]]*"(.+)"[[:space:]]*$'
@@ -159,7 +191,12 @@ jobs:
             --keychain "$keychain" --sign "$identity" "$binary"
           codesign --verify --strict --all-architectures --verbose=2 "$binary"
           ditto -c -k "$binary" "$signing_dir/iosparkle.zip"
-          notary_args=(--apple-id "$NOTARY_APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$NOTARY_APPLE_PASSWORD")
+          if [[ -n "$ASC_KEY_BASE64" ]]; then
+            printf '%s' "$ASC_KEY_BASE64" | base64 --decode > "$signing_dir/asc-key.p8"
+            notary_args=(--key "$signing_dir/asc-key.p8" --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER_ID")
+          else
+            notary_args=(--apple-id "$NOTARY_APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$NOTARY_APPLE_PASSWORD")
+          fi
           if ! xcrun notarytool submit "$signing_dir/iosparkle.zip" "${notary_args[@]}" \
               --wait --output-format json > "$signing_dir/notary.json"; then
             cat "$signing_dir/notary.json"
@@ -178,6 +215,7 @@ jobs:
             -R='anchor apple generic and notarized' "$binary"
 
       - name: Package CLI and checksum
+        if: ${{ steps.existing.outputs.already_published != 'true' }}
         shell: bash
         working-directory: ${{ runner.temp }}/iosparkle-release
         run: |
@@ -216,7 +254,7 @@ jobs:
           include-hidden-files: true
 
       - name: Publish GitHub Release
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && steps.existing.outputs.already_published != 'true' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
