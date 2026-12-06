@@ -91,6 +91,7 @@ MEASURE = b"""<!doctype html><meta charset="utf-8"><body><script>
       route,
       items: boxes.length,
       scrollWidth: doc.documentElement.scrollWidth,
+      clientWidth: doc.documentElement.clientWidth,
       singleRow: Math.max(...boxes.map((box) => box.top)) < Math.min(...boxes.map((box) => box.bottom)),
       trigger: Math.round(picker.querySelector("summary").getBoundingClientRect().height),
       options: [...picker.querySelectorAll(".lang-option")].map((option) => Math.round(option.getBoundingClientRect().height)),
@@ -202,10 +203,12 @@ if len(results) != 6:
     sys.exit(f"Measured {len(results)} of 6 pages at 390px.")
 for page in results:
     left, right, _ = page["menu"]
-    if not (page["items"] == 5 and page["singleRow"] and page["scrollWidth"] == 390
-            and page["trigger"] >= 44 and min(page["options"]) >= 44 and 0 <= left and right <= 390):
+    # Classic scrollbars can take up to 15px of the 390px frame.
+    width = page["clientWidth"]
+    if not (page["items"] == 5 and page["singleRow"] and width >= 375 and page["scrollWidth"] <= width
+            and page["trigger"] >= 44 and min(page["options"]) >= 44 and 0 <= left and right <= width):
         sys.exit(f"{page['route']} topbar fails at 390px: {page}")
-    print(f"{page['route']} topbar at 390px: 5 items in one row, scrollWidth 390, "
-          f"menu {left}-{right}px, targets >= 44px")
+    print(f"{page['route']} topbar at 390px: 5 items in one row, no horizontal overflow "
+          f"(scrollWidth {page['scrollWidth']} <= clientWidth {width}), menu {left}-{right}px, targets >= 44px")
 PY
 echo "Site verification passed."
