@@ -149,7 +149,7 @@ def table_start(lines, index):
     )
 
 
-def render_table(lines, index, link):
+def render_table(lines, index, link, label="Scrollable table"):
     headers = cells(lines[index])
     alignments = []
     for divider in cells(lines[index + 1]):
@@ -174,7 +174,7 @@ def render_table(lines, index, link):
         body.append(row(cells(lines[index]), "td"))
         index += 1
     return (
-        '<div class="table-scroll" role="region" aria-label="Scrollable table" tabindex="0">'
+        f'<div class="table-scroll" role="region" aria-label="{escape(label)}" tabindex="0">'
         f'<table><thead>{row(headers, "th")}</thead><tbody>{"".join(body)}</tbody></table></div>',
         index,
     )
@@ -186,9 +186,11 @@ def marker_type(match):
 
 
 class Markdown:
-    def __init__(self, link):
+    def __init__(self, link, table_label="Scrollable table"):
         self.link = link
+        self.table_label = table_label
         self.anchors = set()
+        self.headings = []
 
     def heading(self, label, level):
         label = inline(label, self.link)
@@ -200,6 +202,7 @@ class Markdown:
             suffix += 1
             anchor = f"{slug}-{suffix}"
         self.anchors.add(anchor)
+        self.headings.append(anchor)
         return f'<h{level} id="{escape(anchor)}">{label}</h{level}>'
 
     def list_block(self, lines, index, first):
@@ -280,7 +283,7 @@ class Markdown:
                 rendered, index = self.list_block(lines, index - 1, match)
                 result.append(rendered)
             elif table_start(lines, index - 1):
-                rendered, index = render_table(lines, index - 1, self.link)
+                rendered, index = render_table(lines, index - 1, self.link, self.table_label)
                 result.append(rendered)
             else:
                 paragraph = [line]

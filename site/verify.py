@@ -7,64 +7,116 @@ import re
 from urllib.parse import unquote, urljoin, urlsplit
 
 SITE = Path(__file__).resolve().parent
+REPO = SITE.parent
 PUBLIC = SITE / "public"
 CHAPTERS = (
     "quickstart", "client-sdk", "channel-and-feed-spec",
     "self-hosting", "cli-and-audit", "troubleshooting", "faq",
 )
-MIRRORS = {f"docs/{slug}.md": f"docs/{slug}.md" for slug in CHAPTERS}
+# Output prefix -> (html lang, Markdown source folder). English stays at the root.
+LOCALES = {
+    "": ("en", "docs"),
+    "zh-hans/": ("zh-Hans", "docs/zh-Hans"),
+    "zh-hant/": ("zh-Hant", "docs/zh-Hant"),
+}
+PAGES = ("", "docs/", *(f"docs/{slug}/" for slug in CHAPTERS))
+MIRRORS = {
+    f"{prefix}docs/{slug}.md": f"{source}/{slug}.md"
+    for prefix, (_, source) in LOCALES.items() for slug in CHAPTERS
+}
 MIRRORS.update({
     "agent/channel-spec.md": "docs/agent/channel-spec.md",
     "agent/host-app-skill.md": "skills/iosparkle-integrate/SKILL.md",
     "LICENSE": "LICENSE",
     "TRADEMARKS.md": "TRADEMARKS.md",
 })
+SHARED = ("assets/", "agent/", "llms.txt", "llms-full.txt", "LICENSE", "TRADEMARKS.md")
 SOURCE_FENCE = re.compile(r"( *)(`{3,}|~{3,})[ \t]*([\w+-]*)[ \t]*")
 RENDERED_CODE = re.compile(r'<pre><code(?: class="language-([\w+-]+)")?>(.*?)</code></pre>', re.S)
 HIGHLIGHT_SPAN = re.compile(r'<span class="syntax-(\w+)">([^<]*)</span>')
 HTML_TAG = re.compile(r"<[^>]+>")
 
 
+def locale_of(path):
+    return next(prefix for prefix in sorted(LOCALES, key=len, reverse=True) if path.startswith(prefix))
+
+
 class Page(HTMLParser):
     def __init__(self, path):
         super().__init__()
         self.links = []
+        self.switcher = []
         self.anchors = set()
+        self.lang = None
         self.feed(path.read_text(encoding="utf-8"))
         self.close()
 
     def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag == "html":
+            self.lang = attributes.get("lang")
+        language_link = (tag == "a" and "lang-option" in (attributes.get("class") or "").split()) or (
+            tag == "link" and attributes.get("rel") == "alternate")
+        if tag == "a" and language_link:
+            self.switcher.append((attributes["hreflang"], attributes["href"], "aria-current" in attributes))
         for name, value in attrs:
             if name in {"href", "src"} and value is not None:
-                self.links.append(value)
+                self.links.append((value, language_link))
             if name == "id":
                 if value in self.anchors:
                     raise ValueError(f"Duplicate HTML id {value!r}")
                 self.anchors.add(value)
 
 
+def resolve(mount, path, link):
+    dest = urlsplit(urljoin(mount + path, link))
+    resolved = unquote(dest.path)
+    if not resolved.startswith(mount):
+        raise ValueError(f"{path}: {link!r} exits the site at {mount}")
+    target = resolved.removeprefix(mount)
+    if target == "" or target.endswith("/"):
+        target += "index.html"
+    return target, unquote(dest.fragment)
+
+
 def check_links(mount, pages, index_links):
     count = 0
     all_links = {path: page.links for path, page in pages.items()}
-    all_links["llms.txt"] = index_links
+    all_links["llms.txt"] = [(link, False) for link in index_links]
     for path, links in all_links.items():
-        for link in links:
+        locale = locale_of(path)
+        for link, language_link in links:
             url = urlsplit(link)
             if url.scheme or url.netloc:
                 continue
-            dest = urlsplit(urljoin(mount + path, link))
-            resolved = unquote(dest.path)
-            if not resolved.startswith(mount):
-                raise ValueError(f"{path}: {link!r} exits the site at {mount}")
-            target = resolved.removeprefix(mount)
-            if target == "" or target.endswith("/"):
-                target += "index.html"
+            target, fragment = resolve(mount, path, link)
             if not (PUBLIC / target).is_file():
                 raise ValueError(f"{path}: {link!r} is missing at {mount}")
-            if target in pages and dest.fragment and unquote(dest.fragment) not in pages[target].anchors:
+            if target in pages and fragment and fragment not in pages[target].anchors:
                 raise ValueError(f"{path}: {link!r} points to a missing anchor at {mount}")
+            # Ordinary navigation stays inside the reader's language; shared files live at the root.
+            if not language_link and not target.startswith(SHARED) and locale_of(target) != locale:
+                raise ValueError(f"{path}: {link!r} leaves the {LOCALES[locale][0]} pages at {mount}")
             count += 1
     print(f"{mount} {count} local links resolved")
+
+
+def check_switcher(mount, pages):
+    count = 0
+    for prefix, (lang, _) in LOCALES.items():
+        for page in PAGES:
+            path = f"{prefix}{page}index.html"
+            parsed = pages[path]
+            if parsed.lang != lang:
+                raise ValueError(f"{path}: expected <html lang={lang!r}>, found {parsed.lang!r}")
+            expected = [(other, f"{other_prefix}{page}index.html", other_prefix == prefix)
+                        for other_prefix, (other, _) in LOCALES.items()]
+            found = [(hreflang, resolve(mount, path, href)[0], current)
+                     for hreflang, href, current in parsed.switcher]
+            if found != expected:
+                raise ValueError(f"{path}: language menu {found} should be {expected} at {mount}")
+            count += len(found)
+    print(f"{mount} {count} language menu links reach the same page in each language")
 
 
 def fenced_examples(markdown):
@@ -86,55 +138,69 @@ def fenced_examples(markdown):
 def check_code_examples():
     count = 0
     for slug in CHAPTERS:
-        canonical = (SITE.parent / "docs" / f"{slug}.md").read_text(encoding="utf-8")
-        expected = list(fenced_examples(canonical))
-        rendered = (PUBLIC / "docs" / slug / "index.html").read_text(encoding="utf-8")
-        blocks = RENDERED_CODE.findall(rendered)
-        if len(expected) != len(blocks):
-            raise ValueError(f"{slug}: expected {len(expected)} code blocks, found {len(blocks)}")
-        for number, ((language, source), (rendered_language, html)) in enumerate(zip(expected, blocks), 1):
-            label = f"{slug} code block {number}"
-            if rendered_language != language or unescape(HTML_TAG.sub("", html)) != source:
-                raise ValueError(f"{label} differs from its canonical fence")
+        languages = {}
+        for prefix, (lang, source) in LOCALES.items():
+            canonical = (REPO / source / f"{slug}.md").read_text(encoding="utf-8")
+            expected = list(fenced_examples(canonical))
+            rendered = (PUBLIC / prefix / "docs" / slug / "index.html").read_text(encoding="utf-8")
+            blocks = RENDERED_CODE.findall(rendered)
+            if len(expected) != len(blocks):
+                raise ValueError(f"{lang} {slug}: expected {len(expected)} code blocks, found {len(blocks)}")
+            languages[lang] = [language for language, _ in blocks]
+            for number, ((language, text), (rendered_language, html)) in enumerate(zip(expected, blocks), 1):
+                label = f"{lang} {slug} code block {number}"
+                if rendered_language != language or unescape(HTML_TAG.sub("", html)) != text:
+                    raise ValueError(f"{label} differs from its source fence")
+                check_highlighting(label, language, text, html)
+            count += len(blocks)
+        if len({tuple(tags) for tags in languages.values()}) != 1:
+            raise ValueError(f"{slug}: code blocks differ across languages: {languages}")
+    print(f"{count} rendered code blocks match their sources across {len(CHAPTERS)} chapters "
+          f"in {len(LOCALES)} languages, with the same count and tags in each. Highlighting checks passed.")
 
-            if language in {"js", "ts"}:
-                literals = [unescape(value) for kind, value in HIGHLIGHT_SPAN.findall(html)
-                            if kind == "literal"]
-                for literal in literals:
-                    if "\n" in literal and not (literal.startswith("`") and literal.endswith("`")):
-                        raise ValueError(f"{label}: a quoted string swallows multiple lines")
-                    if re.search(r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+\w+\(", literal):
-                        raise ValueError(f"{label}: a literal swallows a function declaration")
-                template = re.search(r"`itms-services://[^`]+`", source)
-                if template and template[0] not in literals:
-                    raise ValueError(f"{label}: the itms-services template is split across tokens")
-                worker_regex = """/[&<>"']/g"""
-                if worker_regex in source and worker_regex not in literals:
-                    raise ValueError(f"{label}: the Worker regex is split across tokens")
-            if language in {"sh", "bash", "nginx", "caddyfile"}:
-                if re.search(r'/<span class="syntax-keyword">', html):
-                    raise ValueError(f"{label}: a path segment is highlighted as a keyword")
-        count += len(blocks)
-    print(f"{count} rendered code blocks match canonical text across {len(CHAPTERS)} chapters. Highlighting checks passed.")
+
+def check_highlighting(label, language, source, html):
+    if language in {"js", "ts"}:
+        literals = [unescape(value) for kind, value in HIGHLIGHT_SPAN.findall(html) if kind == "literal"]
+        for literal in literals:
+            if "\n" in literal and not (literal.startswith("`") and literal.endswith("`")):
+                raise ValueError(f"{label}: a quoted string swallows multiple lines")
+            if re.search(r"(?m)^\s*(?:export\s+)?(?:async\s+)?function\s+\w+\(", literal):
+                raise ValueError(f"{label}: a literal swallows a function declaration")
+        template = re.search(r"`itms-services://[^`]+`", source)
+        if template and template[0] not in literals:
+            raise ValueError(f"{label}: the itms-services template is split across tokens")
+        worker_regex = """/[&<>"']/g"""
+        if worker_regex in source and worker_regex not in literals:
+            raise ValueError(f"{label}: the Worker regex is split across tokens")
+    if language in {"sh", "bash", "nginx", "caddyfile"}:
+        if re.search(r'/<span class="syntax-keyword">', html):
+            raise ValueError(f"{label}: a path segment is highlighted as a keyword")
 
 
 def main():
     required = {
-        ".nojekyll", "index.html", "docs/index.html", "llms.txt", "llms-full.txt",
+        ".nojekyll", "llms.txt", "llms-full.txt",
         "assets/site.css", "assets/site.js", "assets/sparkle.svg", *MIRRORS,
-        *(f"docs/{slug}/index.html" for slug in CHAPTERS),
+        *(f"{prefix}{page}index.html" for prefix in LOCALES for page in PAGES),
     }
     for path in sorted(required):
         if not (PUBLIC / path).is_file():
             raise ValueError(f"Missing {path}")
+    for prefix in LOCALES:
+        if prefix and any((PUBLIC / prefix / shared.rstrip("/")).exists() for shared in SHARED):
+            raise ValueError(f"{prefix} must not copy the shared assets or English agent resources")
 
     corpus = (PUBLIC / "llms-full.txt").read_bytes()
     for target, source in MIRRORS.items():
-        original = (SITE.parent / source).read_bytes()
+        original = (REPO / source).read_bytes()
         if (PUBLIC / target).read_bytes() != original:
             raise ValueError(f"{target} differs from {source}")
-        if target.endswith(".md") and target != "TRADEMARKS.md" and original not in corpus:
+        english = locale_of(target) == "" and target != "TRADEMARKS.md"
+        if target.endswith(".md") and english and original not in corpus:
             raise ValueError(f"llms-full.txt is missing {target}")
+        if not english and original in corpus:
+            raise ValueError(f"llms-full.txt must stay English but includes {target}")
 
     pages = {path.relative_to(PUBLIC).as_posix(): Page(path) for path in PUBLIC.rglob("*.html")}
     index = (PUBLIC / "llms.txt").read_text(encoding="utf-8")
@@ -142,11 +208,12 @@ def main():
     targets = {f"./{path}" for path in MIRRORS if path.startswith(("docs/", "agent/"))}
     targets.add("./llms-full.txt")
     if set(index_links) != targets:
-        raise ValueError("llms.txt must link the seven chapters, both agent resources, and the full text")
-    print(f"{len(required)} expected files present. Raw mirrors match their sources.")
+        raise ValueError("llms.txt must link the seven English chapters, both agent resources, and the full text")
+    print(f"{len(required)} expected files present across {len(LOCALES)} languages. Raw mirrors match their sources.")
     check_code_examples()
     for mount in ("/", "/iOSparkle/"):
         check_links(mount, pages, index_links)
+        check_switcher(mount, pages)
 
 
 if __name__ == "__main__":
