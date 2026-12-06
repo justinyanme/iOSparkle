@@ -1,26 +1,40 @@
 <!doctype html>
-<html lang="en">
+<html lang="$lang">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="$description">
   <title>$title</title>
-  <link rel="icon" href="${root}assets/sparkle.svg" type="image/svg+xml">
-  <script src="${root}assets/site.js"></script>
-  <link rel="stylesheet" href="${root}assets/site.css">
+  <link rel="icon" href="${site_root}assets/sparkle.svg" type="image/svg+xml">
+$alternates
+  <script src="${site_root}assets/site.js"></script>
+  <link rel="stylesheet" href="${site_root}assets/site.css">
 </head>
 <body>
   <header class="site-header">
-    <nav class="topbar" aria-label="Main navigation">
-      <a class="brand" href="$root">
+    <nav class="topbar" aria-label="$nav_label">
+      <a class="brand" href="$locale_root">
         <svg viewBox="0 0 1024 1024" aria-hidden="true">
           <path d="M760 552v112a184 184 0 0 1-184 184H360a184 184 0 0 1-184-184V448a184 184 0 0 1 184-184h112" fill="none" stroke="currentColor" stroke-width="68" stroke-linecap="round"/>
           <path class="sparkle" d="m716 152 44 116 116 44-116 44-44 116-44-116-116-44 116-44Z"/>
         </svg>
         iOSparkle
       </a>
-      <a class="nav-docs" href="${root}docs/"$docs_current>Docs</a>
-      <button class="theme-toggle" type="button" aria-label="Toggle color theme" data-theme-toggle>
+      <a class="nav-docs" href="${locale_root}docs/"$docs_current>$nav_docs</a>
+      <details class="lang-picker" data-lang-picker>
+        <summary>
+          <svg class="lang-globe" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a13.5 13.5 0 0 1 0 18 13.5 13.5 0 0 1 0-18Z"/>
+          </svg>
+          <span class="visually-hidden">$language_label</span>
+          <span class="lang-short" aria-hidden="true">$language_short</span>
+          <svg class="lang-chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>
+        </summary>
+        <div class="lang-menu">
+$language_options
+        </div>
+      </details>
+      <button class="theme-toggle" type="button" aria-label="$theme_label" data-theme-toggle>
         <svg class="sun" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
           <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/>
         </svg>
@@ -34,20 +48,20 @@
   $main
   <footer class="site-footer">
     <div class="footer-inner">
-      <p>Inspired by Sparkle for macOS; not affiliated with the Sparkle Project or Apple Inc.</p>
+      <p>$footer</p>
       <div class="legal-links">
-        <a href="${root}docs/faq/">FAQ</a>
-        <a href="${root}LICENSE">Apache-2.0</a>
-        <a href="${root}TRADEMARKS.md">TRADEMARKS.md</a>
+        <a href="${locale_root}docs/faq/">$faq</a>
+        <a href="${site_root}LICENSE">Apache-2.0</a>
+        <a href="${site_root}TRADEMARKS.md">TRADEMARKS.md</a>
       </div>
     </div>
   </footer>
   <dialog class="copy-dialog" aria-labelledby="copy-dialog-title">
     <form method="dialog">
-      <h2 id="copy-dialog-title">Copy manually</h2>
-      <label for="copy-value">Select and copy this text to your clipboard.</label>
+      <h2 id="copy-dialog-title">$copy_title</h2>
+      <label for="copy-value">$copy_label</label>
       <textarea id="copy-value" readonly rows="6"></textarea>
-      <button class="button" type="submit">Close</button>
+      <button class="button" type="submit">$copy_close</button>
     </form>
   </dialog>
   <p class="visually-hidden" role="status" data-copy-status></p>

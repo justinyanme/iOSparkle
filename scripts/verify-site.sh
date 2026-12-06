@@ -72,7 +72,53 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import sys
 
-handler = partial(SimpleHTTPRequestHandler, directory="site/public")
+# Measures the topbar of each ?route= in a 390px frame. Served only during
+# verification so the published site carries no test code.
+MEASURE = b"""<!doctype html><meta charset="utf-8"><body><script>
+(async () => {
+  const results = [];
+  for (const route of new URLSearchParams(location.search).getAll("route")) {
+    const frame = document.createElement("iframe");
+    frame.style.cssText = "width:390px;height:844px;border:0";
+    document.body.append(frame);
+    await new Promise((done) => { frame.onload = done; frame.src = route; });
+    const doc = frame.contentDocument;
+    const boxes = [...doc.querySelector(".topbar").children].map((item) => item.getBoundingClientRect());
+    const picker = doc.querySelector("[data-lang-picker]");
+    picker.open = true;
+    const menu = picker.querySelector(".lang-menu").getBoundingClientRect();
+    results.push({
+      route,
+      items: boxes.length,
+      scrollWidth: doc.documentElement.scrollWidth,
+      singleRow: Math.max(...boxes.map((box) => box.top)) < Math.min(...boxes.map((box) => box.bottom)),
+      trigger: Math.round(picker.querySelector("summary").getBoundingClientRect().height),
+      options: [...picker.querySelectorAll(".lang-option")].map((option) => Math.round(option.getBoundingClientRect().height)),
+      menu: [Math.round(menu.left), Math.round(menu.right), Math.round(menu.bottom)],
+    });
+    frame.remove();
+  }
+  const output = document.createElement("pre");
+  output.id = "result";
+  output.textContent = JSON.stringify(results);
+  document.body.append(output);
+})();
+</script>"""
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/__measure-topbar"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(MEASURE)))
+            self.end_headers()
+            self.wfile.write(MEASURE)
+        else:
+            super().do_GET()
+
+
+handler = partial(Handler, directory="site/public")
 with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
     ready = Path(sys.argv[1])
     pending = ready.with_suffix(".tmp")
@@ -116,16 +162,50 @@ if findings or status != "0":
 PY
 }
 
-# Scan the rendered entry pages and shared UI assets. The link and mirror
-# checks above cover every generated chapter.
-pages=(site/public/index.html site/public/docs/index.html site/public/docs/quickstart/index.html)
+# Scan the rendered entry pages and shared UI assets in every language. The
+# link, mirror, and language menu checks above cover every generated chapter.
+routes=()
+pages=()
+for locale in "" zh-hans/ zh-hant/; do
+  routes+=("/$locale" "/${locale}docs/quickstart/")
+  pages+=("site/public/${locale}index.html" "site/public/${locale}docs/index.html"
+    "site/public/${locale}docs/quickstart/index.html")
+done
 scan "Static HTML, CSS, and JavaScript" "${pages[@]}" site/public/assets/site.css site/public/assets/site.js
 for theme in dark light; do
   for viewport in 1440x900 390x844; do
-    for route in / /docs/quickstart/; do
+    for route in "${routes[@]}"; do
       scan "$route theme=$theme viewport=$viewport" --viewport "$viewport" \
         "http://127.0.0.1:$port$route?theme=$theme"
     done
   done
 done
+
+# The five topbar items must share one row at 390px with the language menu on screen.
+query=""
+for route in "${routes[@]}"; do query+="&route=$route"; done
+"$CHROME_PATH" --headless --disable-gpu --no-first-run --no-default-browser-check \
+  --user-data-dir="$scratch/chrome" --window-size=1024,900 --virtual-time-budget=15000 \
+  --dump-dom "http://127.0.0.1:$port/__measure-topbar?${query#&}" > "$scratch/topbar.html" 2>/dev/null
+python3 - "$scratch/topbar.html" <<'PY'
+from html import unescape
+import json
+from pathlib import Path
+import re
+import sys
+
+match = re.search(r'<pre id="result">(.*?)</pre>', Path(sys.argv[1]).read_text(encoding="utf-8"), re.S)
+if not match:
+    sys.exit("Could not measure the topbar at 390px.")
+results = json.loads(unescape(match[1]))
+if len(results) != 6:
+    sys.exit(f"Measured {len(results)} of 6 pages at 390px.")
+for page in results:
+    left, right, _ = page["menu"]
+    if not (page["items"] == 5 and page["singleRow"] and page["scrollWidth"] == 390
+            and page["trigger"] >= 44 and min(page["options"]) >= 44 and 0 <= left and right <= 390):
+        sys.exit(f"{page['route']} topbar fails at 390px: {page}")
+    print(f"{page['route']} topbar at 390px: 5 items in one row, scrollWidth 390, "
+          f"menu {left}-{right}px, targets >= 44px")
+PY
 echo "Site verification passed."
