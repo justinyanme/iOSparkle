@@ -25,10 +25,10 @@ iOS system installer (a separate process)
 
 | 文件 | 状态码 | `Content-Type` | `Cache-Control` | 其他要求 |
 | --- | --- | --- | --- | --- |
-| `feed.json` | `200` | `application/json; charset=utf-8` | `no-store` | — |
+| `feed.json` | `200` | `application/json; charset=utf-8` | `no-store` | 无 |
 | `manifest.plist` | `200` | `text/xml` | `no-store` | 直接返回该文档，不要重定向。 |
 | `app-<build>.ipa` | `200`，`Range` 请求则为 `206` | `application/octet-stream` | `public, max-age=31536000, immutable` | 准确的 `Content-Length`、`Accept-Ranges: bytes`，且不对响应体做任何转换。 |
-| `index.html` | `200` | `text/html; charset=utf-8` | `no-cache` | — |
+| `index.html` | `200` | `text/html; charset=utf-8` | `no-cache` | 无 |
 
 每一项为何重要：
 

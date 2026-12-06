@@ -55,7 +55,7 @@ Usage: iosparkle next-build --channel-url <url> [--header "Key: Value"]... [--ti
 | `feed.json` 响应 | 输出 | 退出码 |
 | --- | --- | --- |
 | `200` 且 Feed 有效 | Feed 的 `build` 加一 | `0` |
-| `404`——Channel 尚不存在 | `1` | `0` |
+| `404`（Channel 尚不存在） | `1` | `0` |
 | 其他任何情况：`401`、`403`、`5xx`、重定向、超时、无效的 Feed，或为更新的 schema 编写的 Feed | 无输出；标准错误上输出一条错误 | 非零 |
 
 只有直接返回的 `404` 才算作新 Channel。其他任何意外结果都会让命令失败，因此凭据问题或服务中断永远不会悄悄重置你的构建号。
@@ -111,7 +111,7 @@ Published com.example.myapp.dev 1.4.0 (118) to /path/to/channel
   IPA build 119 must be greater than Channel build 119. Use --force to override.
   ```
 
-  `--force` 会一次性跳过这三项检查。用它来重新发布修正后的构建，或把 Channel 迁移到另一个 bundle identifier——绝不要用它来跳过签名。
+  `--force` 会一次性跳过这三项检查。用它来重新发布修正后的构建，或把 Channel 迁移到另一个 bundle identifier，绝不要用它来跳过签名。
 
 ### 写入的内容
 
@@ -177,7 +177,7 @@ Verified com.example.myapp.dev 1.4.0 (118), 2222 bytes, SHA-256 db4929592b16fb03
 依次进行：
 
 1. **Feed。** 带上你的 `--header` 值执行 `GET feed.json`。必须返回 `200` 和有效的 Feed。
-2. **Manifest。** 对 manifest URL 执行 `GET`——即 Feed 的 `manifestURL`，或 Channel 中的 `manifest.plist`。它必须是 XML 属性列表，其 `bundle-identifier` 等于 Feed 的 `bundleId`，`bundle-version` 是 Feed 的 `version` 或 `build`，并且包含一个使用绝对 HTTPS URL 的 `software-package` 资源。
+2. **Manifest。** 对 manifest URL（即 Feed 的 `manifestURL`，或 Channel 中的 `manifest.plist`）执行 `GET`。它必须是 XML 属性列表，其 `bundle-identifier` 等于 Feed 的 `bundleId`，`bundle-version` 是 Feed 的 `version` 或 `build`，并且包含一个使用绝对 HTTPS URL 的 `software-package` 资源。
 3. **安装包。** 一次流式 `GET`，带 `Accept-Encoding: identity`。响应必须是 `200`，且 `Content-Length` 为正数，在 Feed 提供 `sizeBytes` 时与之相等；接收到的字节数必须等于 `Content-Length`；在 Feed 提供 `sha256` 时，流式传输过程中计算的 SHA-256 必须与之相等。
 4. **本地 IPA**（使用 `--ipa` 时）。本地文件的大小和 SHA-256 必须与下载内容一致。
 
@@ -228,15 +228,15 @@ App Store Audit failed — /path/to/build/MyAppDev.xcarchive
 
 ### 五项检查
 
-1. **Bundle tree（bundle 目录树）。** `.app` 目录中任何位置的条目名称都不得包含 `iosparkle`——无论是框架、资源 bundle、App 扩展还是文件。比较时忽略大小写、变音符号和全角形式，因此 `IoSparkle.framework` 和 `ｉＯＳｐａｒｋｌｅ.bundle` 同样会被发现。每个符号链接都会被检查：其目标文本不得包含 `iosparkle`，且必须解析到 bundle 内部的位置。悬空、循环和指向 bundle 外部的链接都会失败。框架内部的版本化链接（`Versions/Current`）没有问题。
+1. **Bundle tree（bundle 目录树）。** `.app` 目录中任何位置的条目名称都不得包含 `iosparkle`（包括框架、资源 bundle、App 扩展与普通文件）。比较时忽略大小写、变音符号和全角形式，因此 `IoSparkle.framework` 和 `ｉＯＳｐａｒｋｌｅ.bundle` 同样会被发现。每个符号链接都会被检查：其目标文本不得包含 `iosparkle`，且必须解析到 bundle 内部的位置。悬空、循环和指向 bundle 外部的链接都会失败。框架内部的版本化链接（`Versions/Current`）没有问题。
 
-2. **Info.plist hygiene（Info.plist 卫生）。** bundle 中的每个 `Info.plist`——App 本身的，以及每个扩展、框架和资源 bundle 的——都会被读取，无论是二进制还是 XML 格式。`LSApplicationQueriesSchemes` 和 `CFBundleURLTypes/CFBundleURLSchemes` 都不得声明 `itms-services`（不区分大小写）。缺失或损坏的 `Info.plist` 会判定为失败，而不是被跳过。iOSparkle 不需要任何此类声明，因为它直接打开安装 URL，而不是查询该 scheme，所以干净的项目无需删除任何内容即可通过。
+2. **Info.plist hygiene（Info.plist 卫生）。** bundle 中的每个 `Info.plist`（涵盖 App 本身以及每个扩展、框架和资源 bundle）都会被读取，无论是二进制还是 XML 格式。`LSApplicationQueriesSchemes` 和 `CFBundleURLTypes/CFBundleURLSchemes` 都不得声明 `itms-services`（不区分大小写）。缺失或损坏的 `Info.plist` 会判定为失败，而不是被跳过。iOSparkle 不需要任何此类声明，因为它直接打开安装 URL，而不是查询该 scheme，所以干净的项目无需删除任何内容即可通过。
 
-3. **Mach-O raw bytes（Mach-O 原始字节）。** 每个文件头表明其为 Mach-O 的普通文件——无论是 thin 还是 fat、哪种字节序、每一个 slice——都会作为原始字节读取，并以不区分大小写的方式搜索 `iosparkle`、`itms-services` 和 `download-manifest`。每一个都必须出现零次。读取原始字节正是这项检查可信的关键：Xcode 在归档时会剥离本地符号，因此对发布的二进制文件运行 `nm` 什么也报告不出来，而 `itms-services://?action=download-manifest&url=` 字符串字面量却仍然留在 `__TEXT,__cstring` 段中。仅仅与 Mach-O 共用魔数的文件（例如 Java class 文件）会被识别并跳过。
+3. **Mach-O raw bytes（Mach-O 原始字节）。** 每个文件头表明其为 Mach-O 的普通文件（无论 thin 或 fat、何种字节序、每一个 slice）都会作为原始字节读取，并以不区分大小写的方式搜索 `iosparkle`、`itms-services` 和 `download-manifest`。每一个都必须出现零次。读取原始字节正是这项检查可信的关键：Xcode 在归档时会剥离本地符号，因此对发布的二进制文件运行 `nm` 什么也报告不出来，而 `itms-services://?action=download-manifest&url=` 字符串字面量却仍然留在 `__TEXT,__cstring` 段中。仅仅与 Mach-O 共用魔数的文件（例如 Java class 文件）会被识别并跳过。
 
 4. **dSYM symbols（dSYM 符号）。** 归档 `dSYMs` 目录中的每个 DWARF 文件都会用 `xcrun nm -a -j -arch all` 读取，并用 `xcrun swift-demangle --compact` 还原符号名。任何位于 `iOSparkle.` 命名空间中的符号都会导致失败，无论是以还原后的形式还是以 mangled 形式（`9iOSparkle`）出现。没有 dSYM bundle 的 `.xcarchive` 会失败，并提示你把 *Debug Information Format* 设为 *DWARF with dSYM File*。对于单独的 `.ipa` 或 `.app`，会按确切名称在产物内部及其旁边查找配套的 dSYM bundle，存在则扫描；如果没有，这项检查会给出一条提示（advisory）并通过。这就是在 CI 中审计 `.xcarchive` 的原因：只有它携带符号。
 
-5. **Provisioning profiles（描述文件）。** bundle 中的每个 `embedded.mobileprovision`——App 本身的以及每个扩展的——都会用 `security cms -D` 解码。如果描述文件列出了设备（`ProvisionedDevices`）、覆盖所有设备（`ProvisionsAllDevices`）或允许调试（`get-task-allow`），检查就会失败：这说明提交审计的是 Development、Ad Hoc 或 In-House 构建，而不是 App Store 构建。没有描述文件的归档会通过。
+5. **Provisioning profiles（描述文件）。** bundle 中的每个 `embedded.mobileprovision`（涵盖 App 本身以及每个扩展）都会用 `security cms -D` 解码。如果描述文件列出了设备（`ProvisionedDevices`）、覆盖所有设备（`ProvisionsAllDevices`）或允许调试（`get-task-allow`），检查就会失败：这说明提交审计的是 Development、Ad Hoc 或 In-House 构建，而不是 App Store 构建。没有描述文件的归档会通过。
 
 ### 退出码与 JSON
 

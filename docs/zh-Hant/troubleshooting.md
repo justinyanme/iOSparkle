@@ -15,7 +15,7 @@
 | 裝置系統低於 `minimumOSVersion` | 沒有提示。該列被停用，並顯示*需要 iOS 17.0 或更新版本*。 | 更新裝置系統，或發佈一個 Feed 中 `minimumOSVersion` 較低的組建。 |
 | 使用者點了**稍後** | 該組建在之後任何一次啟動時都不會再被提供。這項紀錄依 Channel 與 bundle identifier 分別保存，而且更新後仍會保留。 | **開發版更新 ▸ 重設已略過的更新**，或發佈一個較新的組建：略過只對單一組建有效。 |
 | 仍在節流間隔內 | 距上次自動檢查不到 30 秒就回到 App，不會再發起新的檢查。 | 點一下**立即檢查**（它永遠不受節流限制），或稍候片刻。 |
-| 畫面上已有另一個強制回應畫面 | 本次檢查會略過提示，而且在節流間隔過後的下一次場景啟用之前都不會重試。狀態仍為*有可用更新*。 | 一切正常。如果檢查完成時 App 經常正處於某個流程中途，請以 `isBusy` 宣告這一點，並在更合適的時機從你自己的 UI 呈現。 |
+| 畫面上已有另一個強制回應畫面 | 本次檢查會略過提示，等到節流間隔過後的下一次場景啟用再嘗試，同時 `state` 仍維持*有可用更新*。 | 已有其他提示視窗或表單顯示時屬於預期行為。如果檢查完成時 App 經常正處於某個流程中途，請以 `isBusy` 宣告這一點，並在更合適的時機從你自己的 UI 呈現。 |
 | 在 XCTest 或 UI 測試（`XCUIApplication`）下執行 | 不進行網路檢查，也沒有提示。 | 符合預期。請用 `IOSparkleUpdater.preview(state:)` 測試你的 UI。 |
 | `isBusy` 傳回了 `true` | 沒有提示。 | 符合預期；發現更新的那次檢查仍然更新了 `state`。 |
 
@@ -35,7 +35,7 @@
 | `"schemaVersion": 1.0`、`"build": 118.0` 或某個欄位為 `null` | 整數必須是整數字面值，選用欄位必須省略，而不是設為 `null`。 | 重新產生 Feed。`iosparkle verify` 會指出有問題的欄位。 |
 | URL 以 `http://` 開頭 | Channel URL 必須是 `https`。 | 使用 `https`。否則更新器完全不會發出任何請求。 |
 
-**開發版更新顯示*尚未載入頻道更新清單。*** 還沒有任何一次檢查完成。點一下**立即檢查**。
+**開發版更新顯示*尚未載入頻道更新清單。*** 點一下**立即檢查**即可執行首次檢查。
 
 **發佈後 Feed 仍是舊的。** 裝置與來源伺服器之間的某層快取仍在提供舊的 `feed.json` 或 `manifest.plist`。這兩個檔案都必須搭配 `Cache-Control: no-store` 傳送。Host App 會要求不經快取的抓取，但 CDN 不一定會遵守。
 
@@ -123,7 +123,7 @@ openssl s_client -connect ota.example.com:443 -servername ota.example.com </dev/
 
 App 立刻關閉是正確的：系統接受安裝請求後，更新器會儲存場景回復狀態，執行選用的結束前 hook（最長 `exitHookTimeout`，預設 2 秒），然後結束，讓安裝程式取代 App。進度會顯示在主畫面的圖示上。如果圖示一直停在*等待中*或回報錯誤，表示安裝程式無法取得 manifest 或安裝檔；請見[點一下「安裝」後沒有開始下載](#點一下安裝後沒有開始下載)。
 
-永遠不會完成的 hook會被逾時截斷，因此它無法拖住安裝。如果你需要超過兩秒，請刻意調高 `exitHookTimeout`。
+永遠不會完成的 hook 會被逾時截斷，因此它無法拖住安裝。如果你需要超過兩秒，請刻意調高 `exitHookTimeout`。
 
 ## 組建失敗
 
@@ -142,7 +142,7 @@ App 立刻關閉是正確的：系統接受安裝請求後，更新器會儲存�
 | --- | --- | --- |
 | `feed.json returned HTTP 404`（來自 `verify`） | 該 Channel URL 下沒有發佈任何內容。 | 先發佈，或修正 URL 的路徑。 |
 | `feed.json returned HTTP 401` 或 `403` | 該 Channel 是私有的。 | 加上 `--header "Authorization: Bearer <token>"`。 |
-| `feed.json returned HTTP 302`（或其他 `3xx`） | 該 URL 會重新導向——通常是從 `http` 轉到 `https`，或轉到登入頁面。此工具不跟隨任何重新導向。 | 使用最終的 `https` URL。 |
+| `feed.json returned HTTP 302`（或其他 `3xx`） | 該 URL 會重新導向，通常是從 `http` 轉到 `https`，或轉到登入頁面。此工具不跟隨任何重新導向。 | 使用最終的 `https` URL。 |
 | `Could not fetch feed.json: …` | 網路、DNS、TLS 或逾時問題。 | 檢查主機；如果只是速度慢，就調高 `--timeout`。 |
 | `--channel-url must be an absolute HTTPS URL.` | `publish` 需要 `https`；該 URL 含有認證資訊或沒有主機。 | 修正 URL。 |
 | `IPA build 119 must be greater than Channel build 119. Use --force to override.` | 這個組建已經發佈過了。 | 從 `iosparkle next-build` 取得下一個編號。 |

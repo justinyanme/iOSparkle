@@ -24,6 +24,7 @@
         </svg>
       </div>
       <p class="phone-installed" aria-hidden="true">$phone_installed</p>
+      <div class="phone-scrim" aria-hidden="true"></div>
       <div class="update-alert" aria-hidden="true">
         <div class="alert-copy">
           <p>$alert_title</p>
@@ -43,7 +44,7 @@
         <li><code>.iOSparkleUpdater(updater)</code></li>
         <li><code>IOSparkleDebugSection(updater: updater)</code></li>
       </ol>
-      <a href="./docs/quickstart/#$wire_anchor">$host_link</a>
+      <a href="./docs/quickstart/#$wire_anchor"><span>$host_link</span> <span aria-hidden="true">→</span></a>
     </section>
 
     <section aria-labelledby="channel">
@@ -55,7 +56,7 @@
         <div><dt><code>app-&lt;build&gt;.ipa</code></dt><dd>$file_ipa</dd></div>
         <div><dt><code>index.html</code></dt><dd>$file_index</dd></div>
       </dl>
-      <a href="./docs/channel-and-feed-spec/">$channel_link</a>
+      <a href="./docs/channel-and-feed-spec/"><span>$channel_link</span> <span aria-hidden="true">→</span></a>
     </section>
 
     <section aria-labelledby="app-store-audit">
@@ -63,7 +64,7 @@
       <p>$audit_text</p>
       <pre><code>iosparkle audit-appstore MyApp.xcarchive
 <span class="syntax-comment">App Store Audit passed · exit 0</span></code></pre>
-      <a href="./docs/cli-and-audit/#$audit_anchor">$audit_link</a>
+      <a href="./docs/cli-and-audit/#$audit_anchor"><span>$audit_link</span> <span aria-hidden="true">→</span></a>
     </section>
   </div>
 </main>

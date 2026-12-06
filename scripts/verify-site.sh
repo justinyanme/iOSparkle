@@ -163,16 +163,30 @@ if findings or status != "0":
 PY
 }
 
-# Scan the rendered entry pages and shared UI assets in every language. The
-# link, mirror, and language menu checks above cover every generated chapter.
+# Scan all 27 rendered HTML pages and shared UI assets in every language, then
+# run live browser scans across entry, overview, code/table, and Q&A routes.
+chapters=(quickstart client-sdk channel-and-feed-spec self-hosting cli-and-audit troubleshooting faq)
 routes=()
 pages=()
 for locale in "" zh-hans/ zh-hant/; do
-  routes+=("/$locale" "/${locale}docs/quickstart/")
-  pages+=("site/public/${locale}index.html" "site/public/${locale}docs/index.html"
-    "site/public/${locale}docs/quickstart/index.html")
+  routes+=(
+    "/$locale"
+    "/${locale}docs/"
+    "/${locale}docs/quickstart/"
+    "/${locale}docs/self-hosting/"
+    "/${locale}docs/troubleshooting/"
+    "/${locale}docs/faq/"
+  )
+  pages+=("site/public/${locale}index.html" "site/public/${locale}docs/index.html")
+  for chapter in "${chapters[@]}"; do
+    pages+=("site/public/${locale}docs/${chapter}/index.html")
+  done
 done
-scan "Static HTML, CSS, and JavaScript" "${pages[@]}" site/public/assets/site.css site/public/assets/site.js
+if [[ "${#pages[@]}" -ne 27 ]]; then
+  echo "Expected 27 generated HTML pages, found ${#pages[@]}." >&2
+  exit 1
+fi
+scan "Static HTML (27 pages), CSS, and JavaScript" "${pages[@]}" site/public/assets/site.css site/public/assets/site.js
 for theme in dark light; do
   for viewport in 1440x900 390x844; do
     for route in "${routes[@]}"; do
@@ -186,21 +200,22 @@ done
 query=""
 for route in "${routes[@]}"; do query+="&route=$route"; done
 "$CHROME_PATH" --headless --disable-gpu --no-first-run --no-default-browser-check \
-  --user-data-dir="$scratch/chrome" --window-size=1024,900 --virtual-time-budget=15000 \
+  --user-data-dir="$scratch/chrome" --window-size=1024,900 --virtual-time-budget=30000 \
   --dump-dom "http://127.0.0.1:$port/__measure-topbar?${query#&}" > "$scratch/topbar.html" 2>/dev/null
-python3 - "$scratch/topbar.html" <<'PY'
+python3 - "$scratch/topbar.html" "${#routes[@]}" <<'PY'
 from html import unescape
 import json
 from pathlib import Path
 import re
 import sys
 
+expected = int(sys.argv[2])
 match = re.search(r'<pre id="result">(.*?)</pre>', Path(sys.argv[1]).read_text(encoding="utf-8"), re.S)
 if not match:
     sys.exit("Could not measure the topbar at 390px.")
 results = json.loads(unescape(match[1]))
-if len(results) != 6:
-    sys.exit(f"Measured {len(results)} of 6 pages at 390px.")
+if len(results) != expected:
+    sys.exit(f"Measured {len(results)} of {expected} pages at 390px.")
 for page in results:
     left, right, _ = page["menu"]
     # Classic scrollbars can take up to 15px of the 390px frame.

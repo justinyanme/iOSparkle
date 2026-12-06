@@ -78,6 +78,10 @@ LOCALES = {
         "copy_label": "Select and copy this text to your clipboard.",
         "copy_close": "Close",
         "table_label": "Scrollable table",
+        "anchor_label": "Link to section: {}",
+        "pager_label": "Chapter navigation",
+        "prev_chapter": "Previous",
+        "next_chapter": "Next",
         "docs_title": "Documentation",
         "docs_intro": "Set up, publish, and audit development updates with iOSparkle.",
         "docs_agent": "Agent index and raw Markdown",
@@ -136,6 +140,10 @@ LOCALES = {
         "copy_label": "请选中以下文本并复制到剪贴板。",
         "copy_close": "关闭",
         "table_label": "可横向滚动表格",
+        "anchor_label": "小节链接：{}",
+        "pager_label": "章节导览",
+        "prev_chapter": "上一章",
+        "next_chapter": "下一章",
         "docs_title": "文档",
         "docs_intro": "使用 iOSparkle 配置、发布并审计开发版更新。",
         "docs_agent": "Agent 索引与原始 Markdown",
@@ -194,6 +202,10 @@ LOCALES = {
         "copy_label": "請選取以下文字並複製到剪貼簿。",
         "copy_close": "關閉",
         "table_label": "可橫向捲動表格",
+        "anchor_label": "小節連結：{}",
+        "pager_label": "章節導覽",
+        "prev_chapter": "上一章",
+        "next_chapter": "下一章",
         "docs_title": "文件",
         "docs_intro": "使用 iOSparkle 設定、發佈並稽核開發版更新。",
         "docs_agent": "Agent 索引與原始 Markdown",
@@ -230,6 +242,11 @@ LOCALES = {
 CHECK = (
     '<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" '
     'stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-6.5"/></svg>'
+)
+CHEVRON = (
+    '<svg class="chapter-chevron" viewBox="0 0 16 16" aria-hidden="true" fill="none" '
+    'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+    '<path d="m4 6 4 4 4-4"/></svg>'
 )
 
 
@@ -304,8 +321,8 @@ def docs_layout(locale, titles, article, site_root, slug=None):
     label = escape(locale["chapters_label"])
     selected = f"{escape(locale['nav_docs'])} · {escape(titles[slug])}" if slug else label
     return f"""<main class="docs">
-  <details class="chapter-picker">
-    <summary>{selected}</summary>
+  <details class="chapter-picker" data-chapter-picker>
+    <summary><span>{selected}</span>{CHEVRON}</summary>
     <nav class="chapter-links" aria-label="{label}">{links}</nav>
   </details>
   <aside class="docs-sidebar">
@@ -316,6 +333,25 @@ def docs_layout(locale, titles, article, site_root, slug=None):
     {article}
   </article>
 </main>"""
+
+
+def chapter_pager(locale, slugs, index, titles):
+    items = []
+    if index > 0:
+        prev_slug = slugs[index - 1]
+        items.append(
+            f'  <a class="pager-link pager-prev" href="../{prev_slug}/">'
+            f'<span class="pager-dir"><span aria-hidden="true">←</span> {escape(locale["prev_chapter"])}</span>'
+            f'<span class="pager-title">{escape(titles[prev_slug])}</span></a>'
+        )
+    if index + 1 < len(slugs):
+        next_slug = slugs[index + 1]
+        items.append(
+            f'  <a class="pager-link pager-next" href="../{next_slug}/">'
+            f'<span class="pager-dir">{escape(locale["next_chapter"])} <span aria-hidden="true">→</span></span>'
+            f'<span class="pager-title">{escape(titles[next_slug])}</span></a>'
+        )
+    return f'<nav class="chapter-pager" aria-label="{escape(locale["pager_label"])}">\n' + "\n".join(items) + "\n</nav>"
 
 
 def build_locale(output, code, english_headings):
@@ -331,16 +367,22 @@ def build_locale(output, code, english_headings):
         (docs / f"{slug}.md").write_bytes(raw)
 
     chapter_root = "../" * (locale["prefix"] + "docs/x/").count("/")
+    slugs = list(chapters)
     headings = {}
     overview_links = []
-    for slug, markdown in chapters.items():
+    for index, (slug, markdown) in enumerate(chapters.items()):
         title = titles[slug]
         description = locale["chapters"][slug]
         lines = markdown.splitlines()
-        renderer = Markdown(chapter_linker(locale, chapter_root), locale["table_label"])
+        renderer = Markdown(
+            chapter_linker(locale, chapter_root),
+            locale["table_label"],
+            locale["anchor_label"],
+        )
         heading = renderer.blocks(lines[:1])
         body = renderer.blocks(lines[1:])
         headings[slug] = renderer.headings
+        pager = chapter_pager(locale, slugs, index, titles)
         article = f"""<header class="chapter-heading">
   {heading}
   <div class="chapter-actions">
@@ -348,19 +390,26 @@ def build_locale(output, code, english_headings):
     <button class="button" type="button" data-copy="chapter"><span>{escape(locale["copy_md"])}</span></button>
   </div>
 </header>
-{body}"""
+{body}
+{pager}"""
         write_page(output, code, f"docs/{slug}/", f"{title} | iOSparkle", description,
                    docs_layout(locale, titles, article, chapter_root, slug), docs=True)
         overview_links.append(
-            f'<div><dt><a href="./{slug}/">{escape(title)}</a></dt>'
-            f'<dd>{escape(description)}</dd></div>'
+            f'<li><a class="docs-index-link" href="./{slug}/">'
+            f'<span class="docs-index-num" aria-hidden="true">{index + 1:02d}</span>'
+            f'<span class="docs-index-copy">'
+            f'<span class="docs-index-title">{escape(title)}</span>'
+            f'<span class="docs-index-desc">{escape(description)}</span>'
+            f'</span>'
+            f'<span class="docs-index-arrow" aria-hidden="true">→</span>'
+            f'</a></li>'
         )
 
     docs_root = "../" * (locale["prefix"] + "docs/").count("/")
     article = f"""<h1 id="documentation">{escape(locale["docs_title"])}</h1>
-<p>{escape(locale["docs_intro"])}</p>
-<dl class="docs-index">{"".join(overview_links)}</dl>
-<p><a href="{docs_root}llms.txt">{escape(locale["docs_agent"])}</a></p>"""
+<p class="docs-intro">{escape(locale["docs_intro"])}</p>
+<ol class="docs-index">{"".join(overview_links)}</ol>
+<p class="docs-agent-note"><a href="{docs_root}llms.txt">/llms.txt</a> · {escape(locale["docs_agent"])}</p>"""
     write_page(output, code, "docs/", f"{locale['docs_title']} | iOSparkle", locale["overview"],
                docs_layout(locale, titles, article, docs_root), docs=True)
 

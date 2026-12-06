@@ -92,32 +92,33 @@
     }
   }
 
-  function enhanceLanguagePicker() {
-    const picker = document.querySelector("[data-lang-picker]");
-    if (!picker) return;
-    const summary = picker.querySelector("summary");
-    const close = (restoreFocus) => {
-      if (!picker.open) return;
-      picker.open = false;
-      if (restoreFocus) summary.focus();
-    };
-    document.addEventListener("click", (event) => {
-      if (!picker.contains(event.target)) close(false);
-    });
-    picker.addEventListener("focusout", (event) => {
-      if (event.relatedTarget && !picker.contains(event.relatedTarget)) close(false);
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && picker.open) {
-        event.preventDefault();
-        close(true);
-      }
-    });
+  function enhancePickers() {
+    for (const picker of document.querySelectorAll("[data-lang-picker], [data-chapter-picker]")) {
+      const summary = picker.querySelector("summary");
+      if (!summary) continue;
+      const close = (restoreFocus) => {
+        if (!picker.open) return;
+        picker.open = false;
+        if (restoreFocus) summary.focus();
+      };
+      document.addEventListener("click", (event) => {
+        if (!picker.contains(event.target)) close(false);
+      });
+      picker.addEventListener("focusout", (event) => {
+        if (event.relatedTarget && !picker.contains(event.relatedTarget)) close(false);
+      });
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && picker.open) {
+          event.preventDefault();
+          close(true);
+        }
+      });
+    }
   }
 
   document.addEventListener("DOMContentLoaded", () => {
     applyTheme();
-    enhanceLanguagePicker();
+    enhancePickers();
     document.querySelector("[data-theme-toggle]").addEventListener("click", () => {
       selected = root.dataset.theme === "dark" ? "light" : "dark";
       applyTheme();

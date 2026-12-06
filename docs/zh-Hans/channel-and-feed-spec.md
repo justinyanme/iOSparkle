@@ -18,7 +18,7 @@ https://ota.example.com/my-app-dev/
 | --- | --- | --- |
 | `feed.json` | **Feed**，一份 v1 JSON 文档，包含当前构建的元数据。 | 是 |
 | `manifest.plist` | 安装 manifest，iOS 读取它来定位并校验安装包。 | 是 |
-| `app-<build>.ipa` | 安装包，以其构建号命名。 | 否——新构建会生成新文件 |
+| `app-<build>.ipa` | 安装包，以其构建号命名。 | 否，新构建会生成新文件 |
 | `index.html` | 落地页，用于在 Safari 中安装第一个构建。 | 是 |
 
 ### 命名与保留
@@ -293,10 +293,10 @@ Safari 只能通过 `itms-services://` 链接安装 App，因此落地页的存�
 
 | 文件 | `Content-Type` | `Cache-Control` | 其他要求 |
 | --- | --- | --- | --- |
-| `feed.json` | `application/json; charset=utf-8` | `no-store` | — |
+| `feed.json` | `application/json; charset=utf-8` | `no-store` | 无 |
 | `manifest.plist` | `text/xml` | `no-store` | 以 `200` 返回；不要重定向。 |
 | `app-<build>.ipa` | `application/octet-stream` | `public, max-age=31536000, immutable` | 精确的 `Content-Length`、`Accept-Ranges: bytes` 并支持 `206` 响应，且不做动态压缩。 |
-| `index.html` | `text/html; charset=utf-8` | `no-cache` | — |
+| `index.html` | `text/html; charset=utf-8` | `no-cache` | 无 |
 
 所有内容都必须走 HTTPS，并使用受公众信任的证书。[自托管与私有 Channel](self-hosting.md) 解释了每个响应头为何重要、如何配置常见的托管服务，以及如何运行私有 Channel。
 
