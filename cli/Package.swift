@@ -10,6 +10,6 @@ let package = Package(
     targets: [
         .target(name: "IOSparkleCLICore"),
         .executableTarget(name: "iosparkle", dependencies: ["IOSparkleCLICore"]),
-        .testTarget(name: "IOSparkleCLITests", dependencies: ["IOSparkleCLICore"]),
+        .testTarget(name: "IOSparkleCLITests", dependencies: ["IOSparkleCLICore", "iosparkle"]),
     ]
 )
