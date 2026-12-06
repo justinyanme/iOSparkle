@@ -13,3 +13,7 @@ Uses the five default canonical triage labels (`needs-triage`, `needs-info`, `re
 ### Domain docs
 
 Single-context domain layout (`GLOSSARY.md` + `docs/adr/` at repo root). See `docs/agents/domain.md`.
+
+## Verification and release
+
+Run all verification, CLI notarization/release, and site deployments locally (`./scripts/ci-verify-audit.sh`, `./scripts/verify-site.sh`, `npx --yes wrangler deploy --config site/wrangler.jsonc`). Never add or enable GitHub Actions workflows or GitHub-hosted/self-hosted runners on this repository.

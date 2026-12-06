@@ -18,12 +18,8 @@ and Traditional Chinese at `/zh-hant/`. Keep `docs/zh-Hans/` and
 blocks, with links to sibling chapters in the same folder. `llms.txt`,
 `llms-full.txt`, and `agent/` are built from the English sources only.
 
-GitHub Pages serves the build at the project path or a custom domain. Set the
-Pages source to **GitHub Actions** and allow `v*` tags in the `github-pages`
-environment if it restricts deployments. The release workflow deploys on tag
-pushes when Pages is configured for Actions. For Cloudflare Workers Static
-Assets, deploy to `https://iosparkle.justinyan.app/` with Wrangler using
-`site/wrangler.jsonc`:
+Deploy to `https://iosparkle.justinyan.app/` on Cloudflare Workers Static
+Assets with Wrangler using `site/wrangler.jsonc`:
 
 ```sh
 python3 site/build.py
