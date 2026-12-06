@@ -15,12 +15,16 @@ The whole integration is five steps:
 - Xcode 16 or later. The package uses `swift-tools-version: 6.0` and supports iOS 16.0 and later.
 - An Apple Developer team and a device you can run on from Xcode. OTA installation needs a Development or Ad Hoc profile that lists the device, so App Store signing cannot be used for the builds you publish.
 - An HTTPS location that can serve four static files. Any static host works; see [Self-Hosting & Private Channels](self-hosting.md).
-- The `iosparkle` command-line tool (macOS 13 or later). Until a release binary is published, build it from a checkout of this repository:
+- The `iosparkle` command-line tool (macOS 13 or later). Download the signed, notarized universal binary from the [latest GitHub Release](https://github.com/justinyanme/iOSparkle/releases/latest) and verify its checksum:
 
   ```sh
-  swift build -c release --package-path cli
-  # binary: cli/.build/release/iosparkle
+  curl -fsSLO https://github.com/justinyanme/iOSparkle/releases/latest/download/iosparkle-macos-universal.tar.gz
+  curl -fsSLO https://github.com/justinyanme/iOSparkle/releases/latest/download/SHA256SUMS
+  shasum -a 256 --check SHA256SUMS
+  tar -xzf iosparkle-macos-universal.tar.gz
   ```
+
+  Move `iosparkle` onto your `PATH` (for example, `mkdir -p "$HOME/.local/bin" && mv iosparkle "$HOME/.local/bin/"`), or build from a source checkout with `swift build -c release --package-path cli` (see [CLI & App Store Audit](cli-and-audit.md#install)).
 
 Throughout this chapter the shipping app is `MyApp` (`com.example.myapp`), the development app is `MyAppDev` (`com.example.myapp.dev`), and the Channel lives at `https://ota.example.com/my-app-dev/`.
 
