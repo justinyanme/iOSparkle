@@ -178,6 +178,97 @@ def check_highlighting(label, language, source, html):
             raise ValueError(f"{label}: a path segment is highlighted as a keyword")
 
 
+EXPECTED_CJK_HERO_TITLES = {
+    "zh-hans/index.html": "iOS 开发 App 内自更新",
+    "zh-hant/index.html": "iOS 開發 App 內自動更新",
+}
+
+
+class HomePage(HTMLParser):
+    def __init__(self, path):
+        super().__init__()
+        self.headings = {"h1": [], "h2": []}
+        self.prompt_text_found = False
+        self.prompt_outer_code = False
+        self.prompt_agent_code = []
+        self._stack = []
+        self._heading_buf = None
+        self._code_buf = None
+        self.feed(path.read_text(encoding="utf-8"))
+        self.close()
+
+    def _has_class(self, attrs, name):
+        return name in (attrs.get("class") or "").split()
+
+    def _in_class(self, name):
+        return any(self._has_class(attrs, name) for _, attrs in self._stack)
+
+    def _in_tag(self, tag):
+        return any(name == tag for name, _ in self._stack)
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if tag in ("h1", "h2"):
+            self._heading_buf = (tag, [])
+        if self._in_class("prompt-bar"):
+            if self._has_class(attributes, "prompt-text"):
+                self.prompt_text_found = True
+                if self._in_tag("code"):
+                    self.prompt_outer_code = True
+            elif tag == "code":
+                in_prompt_text = self._in_class("prompt-text")
+                in_agent_link = any(
+                    name == "a" and "data-agent-index" in a for name, a in self._stack
+                )
+                if not in_prompt_text:
+                    self.prompt_outer_code = True
+                elif in_agent_link:
+                    self._code_buf = []
+        self._stack.append((tag, attributes))
+
+    def handle_data(self, data):
+        if self._heading_buf is not None:
+            self._heading_buf[1].append(data)
+        if self._code_buf is not None:
+            self._code_buf.append(data)
+
+    def handle_endtag(self, tag):
+        if self._heading_buf is not None and self._heading_buf[0] == tag:
+            self.headings[tag].append("".join(self._heading_buf[1]).strip())
+            self._heading_buf = None
+        if self._code_buf is not None and tag == "code":
+            self.prompt_agent_code.append("".join(self._code_buf).strip())
+            self._code_buf = None
+        for index in range(len(self._stack) - 1, -1, -1):
+            if self._stack[index][0] == tag:
+                del self._stack[index:]
+                break
+
+
+def check_home_pages():
+    for prefix in LOCALES:
+        rel = f"{prefix}index.html"
+        home = HomePage(PUBLIC / rel)
+        if not home.prompt_text_found:
+            raise ValueError(f"{rel}: prompt bar is missing .prompt-text")
+        if home.prompt_outer_code:
+            raise ValueError(f"{rel}: prompt bar must not wrap natural-language prompt in an outer <code>")
+        if home.prompt_agent_code != ["/llms.txt"]:
+            raise ValueError(
+                f"{rel}: expected <a ... data-agent-index><code>/llms.txt</code></a> inside .prompt-text, "
+                f"found {home.prompt_agent_code!r}"
+            )
+        if rel in EXPECTED_CJK_HERO_TITLES:
+            expected_h1 = EXPECTED_CJK_HERO_TITLES[rel]
+            if home.headings["h1"] != [expected_h1]:
+                raise ValueError(f"{rel}: expected <h1> {expected_h1!r}, found {home.headings['h1']!r}")
+            for tag in ("h1", "h2"):
+                for text in home.headings[tag]:
+                    if text.endswith(("。", ".")):
+                        raise ValueError(f"{rel}: <{tag}> must not end with punctuation: {text!r}")
+    print(f"Home page headings and prompt-bar markup verified across {len(LOCALES)} languages.")
+
+
 def main():
     required = {
         ".nojekyll", "llms.txt", "llms-full.txt",
@@ -210,6 +301,7 @@ def main():
     if set(index_links) != targets:
         raise ValueError("llms.txt must link the seven English chapters, both agent resources, and the full text")
     print(f"{len(required)} expected files present across {len(LOCALES)} languages. Raw mirrors match their sources.")
+    check_home_pages()
     check_code_examples()
     for mount in ("/", "/iOSparkle/"):
         check_links(mount, pages, index_links)
