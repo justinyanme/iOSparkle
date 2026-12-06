@@ -25,10 +25,10 @@ So authentication can live in exactly two places: the Feed request, which the Ho
 
 | File | Status | `Content-Type` | `Cache-Control` | Also required |
 | --- | --- | --- | --- | --- |
-| `feed.json` | `200` | `application/json; charset=utf-8` | `no-store` | — |
+| `feed.json` | `200` | `application/json; charset=utf-8` | `no-store` | None |
 | `manifest.plist` | `200` | `text/xml` | `no-store` | Serve the document directly; do not redirect. |
 | `app-<build>.ipa` | `200`, or `206` for `Range` | `application/octet-stream` | `public, max-age=31536000, immutable` | Exact `Content-Length`, `Accept-Ranges: bytes`, and no transformation of the body. |
-| `index.html` | `200` | `text/html; charset=utf-8` | `no-cache` | — |
+| `index.html` | `200` | `text/html; charset=utf-8` | `no-cache` | None |
 
 Why each one matters:
 

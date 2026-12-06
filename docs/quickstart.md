@@ -63,7 +63,7 @@ When a second target is not an option, keep one target and add a configuration f
 | --- | --- | --- | --- |
 | `SWIFT_ACTIVE_COMPILATION_CONDITIONS` | `$(inherited) DEBUG IOSPARKLE_ENABLED` | `IOSPARKLE_ENABLED` | *(must not contain `IOSPARKLE_ENABLED`)* |
 | `PRODUCT_BUNDLE_IDENTIFIER` | `com.example.myapp.dev` | `com.example.myapp.dev` | `com.example.myapp` |
-| `EXCLUDED_SOURCE_FILE_NAMES` | — | — | `iOSparkle.o` |
+| `EXCLUDED_SOURCE_FILE_NAMES` | None | None | `iOSparkle.o` |
 
 In Xcode's conditional notation:
 

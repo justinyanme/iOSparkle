@@ -63,7 +63,7 @@ iOSparkle 为 iOS 或 iPadOS App 的开发构建提供无线（OTA）自更新�
 | --- | --- | --- | --- |
 | `SWIFT_ACTIVE_COMPILATION_CONDITIONS` | `$(inherited) DEBUG IOSPARKLE_ENABLED` | `IOSPARKLE_ENABLED` | *（不得包含 `IOSPARKLE_ENABLED`）* |
 | `PRODUCT_BUNDLE_IDENTIFIER` | `com.example.myapp.dev` | `com.example.myapp.dev` | `com.example.myapp` |
-| `EXCLUDED_SOURCE_FILE_NAMES` | — | — | `iOSparkle.o` |
+| `EXCLUDED_SOURCE_FILE_NAMES` | 无 | 无 | `iOSparkle.o` |
 
 用 Xcode 的条件写法表示：
 

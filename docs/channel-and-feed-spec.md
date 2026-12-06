@@ -18,7 +18,7 @@ https://ota.example.com/my-app-dev/
 | --- | --- | --- |
 | `feed.json` | The **Feed**, a v1 JSON document with the current build's metadata. | Yes |
 | `manifest.plist` | The install manifest that iOS reads to locate and verify the package. | Yes |
-| `app-<build>.ipa` | The package, named after its build number. | No — a new build gets a new file |
+| `app-<build>.ipa` | The package, named after its build number. | No; each new build gets its own file |
 | `index.html` | Landing page for installing the first build from Safari. | Yes |
 
 ### Naming and retention
@@ -293,10 +293,10 @@ The files are static, but a few response headers are part of the contract. The s
 
 | File | `Content-Type` | `Cache-Control` | Also required |
 | --- | --- | --- | --- |
-| `feed.json` | `application/json; charset=utf-8` | `no-store` | — |
+| `feed.json` | `application/json; charset=utf-8` | `no-store` | None |
 | `manifest.plist` | `text/xml` | `no-store` | Serve with `200`; do not redirect. |
 | `app-<build>.ipa` | `application/octet-stream` | `public, max-age=31536000, immutable` | Exact `Content-Length`, `Accept-Ranges: bytes` with `206` responses, and no dynamic compression. |
-| `index.html` | `text/html; charset=utf-8` | `no-cache` | — |
+| `index.html` | `text/html; charset=utf-8` | `no-cache` | None |
 
 Everything is HTTPS with a publicly trusted certificate. [Self-Hosting & Private Channels](self-hosting.md) explains why each header matters, how to configure common hosts, and how to run a private Channel.
 

@@ -18,7 +18,7 @@ https://ota.example.com/my-app-dev/
 | --- | --- | --- |
 | `feed.json` | **Feed**，一份 v1 JSON 文件，內含目前組建的中繼資料。 | 是 |
 | `manifest.plist` | 安裝用的 manifest，iOS 會讀取它來找到並驗證安裝套件。 | 是 |
-| `app-<build>.ipa` | 安裝套件本身，以其組建編號命名。 | 否——新組建會產生新檔案 |
+| `app-<build>.ipa` | 安裝套件本身，以其組建編號命名。 | 否，新組建會產生新檔案 |
 | `index.html` | 登陸頁，用來從 Safari 安裝第一個組建。 | 是 |
 
 ### 命名與保留
@@ -293,10 +293,10 @@ Safari 只能透過 `itms-services://` 連結安裝 App，所以登陸頁存在�
 
 | 檔案 | `Content-Type` | `Cache-Control` | 其他要求 |
 | --- | --- | --- | --- |
-| `feed.json` | `application/json; charset=utf-8` | `no-store` | — |
+| `feed.json` | `application/json; charset=utf-8` | `no-store` | 無 |
 | `manifest.plist` | `text/xml` | `no-store` | 以 `200` 回應；不要重新導向。 |
 | `app-<build>.ipa` | `application/octet-stream` | `public, max-age=31536000, immutable` | 精確的 `Content-Length`、`Accept-Ranges: bytes` 並支援 `206` 回應，且不做動態壓縮。 |
-| `index.html` | `text/html; charset=utf-8` | `no-cache` | — |
+| `index.html` | `text/html; charset=utf-8` | `no-cache` | 無 |
 
 一切都必須使用 HTTPS，並搭配受公開信任的憑證。[自架與私有 Channel](self-hosting.md) 說明了每個回應標頭為何重要、如何設定常見的託管服務，以及如何執行私有 Channel。
 

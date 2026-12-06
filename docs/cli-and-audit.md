@@ -55,7 +55,7 @@ Reads the Channel's `feed.json` without any cache and prints the build number to
 | `feed.json` response | Printed | Exit code |
 | --- | --- | --- |
 | `200` with a valid Feed | the Feed's `build` plus one | `0` |
-| `404` — the Channel does not exist yet | `1` | `0` |
+| `404` (the Channel does not exist yet) | `1` | `0` |
 | Anything else: `401`, `403`, `5xx`, a redirect, a timeout, an invalid Feed, or a Feed written for a newer schema | nothing; an error on standard error | non-zero |
 
 Only a direct `404` counts as a new Channel. Every other unexpected outcome fails the command, so a credentials problem or an outage can never quietly reset your build numbers.
@@ -111,7 +111,7 @@ Every check happens on your Mac, on a private copy of the IPA. The destination i
   IPA build 119 must be greater than Channel build 119. Use --force to override.
   ```
 
-  `--force` overrides all three checks at once. Use it to republish a corrected build or to move a Channel to a different bundle identifier — never to skip signing.
+  `--force` overrides all three checks at once. Use it to republish a corrected build or to move a Channel to a different bundle identifier, never to skip signing.
 
 ### What it writes
 
@@ -177,7 +177,7 @@ Verified com.example.myapp.dev 1.4.0 (118), 2222 bytes, SHA-256 db4929592b16fb03
 In order:
 
 1. **Feed.** `GET feed.json`, with your `--header` values. Must answer `200` with a valid Feed.
-2. **Manifest.** `GET` the manifest URL — the Feed's `manifestURL`, or `manifest.plist` in the Channel. It must be an XML property list whose `bundle-identifier` equals the Feed's `bundleId`, whose `bundle-version` is the Feed's `version` or its `build`, and that has one `software-package` asset with an absolute HTTPS URL.
+2. **Manifest.** `GET` the manifest URL (the Feed's `manifestURL`, or `manifest.plist` in the Channel). It must be an XML property list whose `bundle-identifier` equals the Feed's `bundleId`, whose `bundle-version` is the Feed's `version` or its `build`, and that has one `software-package` asset with an absolute HTTPS URL.
 3. **Package.** One streamed `GET`, with `Accept-Encoding: identity`. The response must be `200` with a positive `Content-Length` equal to the Feed's `sizeBytes` when present; the number of bytes received must equal `Content-Length`; and the SHA-256 computed while streaming must equal the Feed's `sha256` when present.
 4. **Local IPA**, with `--ipa`. The local file's size and SHA-256 must equal those of the download.
 
@@ -228,15 +228,15 @@ App Store Audit failed — /path/to/build/MyAppDev.xcarchive
 
 ### The five checks
 
-1. **Bundle tree.** No entry anywhere in the `.app` directory may have `iosparkle` in its name — not a framework, a resource bundle, an app extension, or a file. The comparison ignores case, diacritics, and full-width forms, so `IoSparkle.framework` and `ｉＯＳｐａｒｋｌｅ.bundle` are caught too. Every symbolic link is examined: its destination text must not contain `iosparkle`, and it must resolve to a location strictly inside the bundle. Dangling, looping, and escaping links fail. The versioned links inside a framework (`Versions/Current`) are fine.
+1. **Bundle tree.** No entry anywhere in the `.app` directory may have `iosparkle` in its name, whether a framework, a resource bundle, an app extension, or a file. The comparison ignores case, diacritics, and full-width forms, so `IoSparkle.framework` and `ｉＯＳｐａｒｋｌｅ.bundle` are caught too. Every symbolic link is examined: its destination text must not contain `iosparkle`, and it must resolve to a location strictly inside the bundle. Dangling, looping, and escaping links fail. The versioned links inside a framework (`Versions/Current`) are fine.
 
-2. **Info.plist hygiene.** Every `Info.plist` in the bundle — the app's and each extension's, framework's, and resource bundle's — is read, binary or XML. Neither `LSApplicationQueriesSchemes` nor `CFBundleURLTypes/CFBundleURLSchemes` may declare `itms-services`, in any letter case. A missing or corrupt `Info.plist` fails rather than being skipped. iOSparkle needs no such declaration, because it opens the install URL directly instead of querying the scheme, so a clean project passes with nothing to remove.
+2. **Info.plist hygiene.** Every `Info.plist` in the bundle (the app's and each extension's, framework's, and resource bundle's) is read, binary or XML. Neither `LSApplicationQueriesSchemes` nor `CFBundleURLTypes/CFBundleURLSchemes` may declare `itms-services`, in any letter case. A missing or corrupt `Info.plist` fails rather than being skipped. iOSparkle needs no such declaration, because it opens the install URL directly instead of querying the scheme, so a clean project passes with nothing to remove.
 
-3. **Mach-O raw bytes.** Every regular file whose header identifies it as Mach-O — thin or fat, either endianness, every slice — is read as raw bytes and searched, case-insensitively, for `iosparkle`, `itms-services`, and `download-manifest`. Each must occur zero times. Reading raw bytes is what makes the check honest: Xcode strips local symbols when archiving, so `nm` on the shipped binary reports nothing even while the `itms-services://?action=download-manifest&url=` string literal sits in the `__TEXT,__cstring` section. Files that merely share a magic number with Mach-O, such as Java class files, are recognized and skipped.
+3. **Mach-O raw bytes.** Every regular file whose header identifies it as Mach-O (thin or fat, either endianness, every slice) is read as raw bytes and searched, case-insensitively, for `iosparkle`, `itms-services`, and `download-manifest`. Each must occur zero times. Reading raw bytes is what makes the check honest: Xcode strips local symbols when archiving, so `nm` on the shipped binary reports nothing even while the `itms-services://?action=download-manifest&url=` string literal sits in the `__TEXT,__cstring` section. Files that merely share a magic number with Mach-O, such as Java class files, are recognized and skipped.
 
 4. **dSYM symbols.** Every DWARF file in the archive's `dSYMs` directory is read with `xcrun nm -a -j -arch all` and demangled with `xcrun swift-demangle --compact`. Any symbol in the `iOSparkle.` namespace fails, whether it is found in its demangled form or in its mangled form (`9iOSparkle`). An `.xcarchive` with no dSYM bundles fails, with a reminder to set *Debug Information Format* to *DWARF with dSYM File*. For a bare `.ipa` or `.app`, companion dSYM bundles are looked for inside the artifact and beside it, by exact name, and scanned if present; when there are none the check reports an advisory and passes. That is the reason to audit the `.xcarchive` in CI: only it carries the symbols.
 
-5. **Provisioning profiles.** Every `embedded.mobileprovision` in the bundle — the app's and each extension's — is decoded with `security cms -D`. The check fails when the profile lists devices (`ProvisionedDevices`), covers all devices (`ProvisionsAllDevices`), or allows debugging (`get-task-allow`): a Development, Ad Hoc, or In-House build was submitted for audit instead of an App Store build. An archive without a profile passes.
+5. **Provisioning profiles.** Every `embedded.mobileprovision` in the bundle (the app's and each extension's) is decoded with `security cms -D`. The check fails when the profile lists devices (`ProvisionedDevices`), covers all devices (`ProvisionsAllDevices`), or allows debugging (`get-task-allow`): a Development, Ad Hoc, or In-House build was submitted for audit instead of an App Store build. An archive without a profile passes.
 
 ### Exit code and JSON
 

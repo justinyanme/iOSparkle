@@ -15,7 +15,7 @@ Most of the time this is the updater doing its job. Each row below is a delibera
 | Device below `minimumOSVersion` | No alert. The row is disabled with *Requires iOS 17.0 or later*. | Update the device, or publish a build whose Feed has a lower `minimumOSVersion`. |
 | The user tapped **Later** | That build is never offered again, on any later launch. It is remembered per Channel and per bundle identifier, and it survives updates. | **Developer Updates ▸ Reset Dismissed Update**, or publish a newer build: dismissal applies to one build only. |
 | Within the throttle interval | Returning to the app within 30 seconds of the last automatic check does not start another one. | Tap **Check Now**, which is never throttled, or wait. |
-| Another modal was on screen | The alert is skipped for that check and nothing retries until the next scene activation after the throttle interval. The state is still *Update Available*. | Nothing is wrong. If the app is regularly mid-flow when the check lands, declare it with `isBusy` and present from your own UI at a better moment. |
+| Another modal was on screen | The alert is skipped for that check and waits until the next scene activation after the throttle interval, while `state` stays *Update Available*. | Expected when another sheet or alert is already presented. If the app is regularly mid-flow when the check lands, declare it with `isBusy` and present from your own UI at a better moment. |
 | Running under XCTest or a UI test (`XCUIApplication`) | No network check and no alert. | Expected. Test your UI with `IOSparkleUpdater.preview(state:)`. |
 | `isBusy` returned `true` | No alert. | Expected; the check that found the update still updated `state`. |
 
@@ -35,7 +35,7 @@ When none of the rows applies, the Feed itself is being ignored. The updater nev
 | `"schemaVersion": 1.0`, `"build": 118.0`, or a `null` field | Integers must be integer literals and optional fields must be absent, not `null`. | Regenerate the Feed. `iosparkle verify` reports the offending field. |
 | The URL starts with `http://` | The Channel URL must be `https`. | Use `https`. The updater makes no request at all otherwise. |
 
-**Developer Updates shows *The Channel Feed hasn’t been loaded yet*.** No check has finished. Tap **Check Now**.
+**Developer Updates shows *The Channel Feed hasn’t been loaded yet*.** Tap **Check Now** to run the first check.
 
 **The Feed is stale after publishing.** A cache between the device and the origin is serving the old `feed.json` or `manifest.plist`. Both must be sent with `Cache-Control: no-store`. The Host App asks for a cacheless fetch, but a CDN does not have to honor that.
 
@@ -142,7 +142,7 @@ Every message below is printed by the `iosparkle` tool on standard error.
 | --- | --- | --- |
 | `feed.json returned HTTP 404` (from `verify`) | Nothing is published at that Channel URL. | Publish first, or correct the URL's path. |
 | `feed.json returned HTTP 401` or `403` | The Channel is private. | Add `--header "Authorization: Bearer <token>"`. |
-| `feed.json returned HTTP 302` (or another `3xx`) | The URL redirects — often an `http` to `https` jump or a login page. The tool follows no redirects. | Use the final `https` URL. |
+| `feed.json returned HTTP 302` (or another `3xx`) | The URL redirects, often from `http` to `https` or to a login page. The tool follows no redirects. | Use the final `https` URL. |
 | `Could not fetch feed.json: …` | Network, DNS, TLS, or timeout. | Check the host, then raise `--timeout` if it is merely slow. |
 | `--channel-url must be an absolute HTTPS URL.` | `publish` needs `https`; the URL has credentials or no host. | Fix the URL. |
 | `IPA build 119 must be greater than Channel build 119. Use --force to override.` | The build was already published. | Take the next number from `iosparkle next-build`. |
@@ -176,7 +176,7 @@ Each finding names the path inside the artifact. All of them mean the same thing
 | `Expected exactly one .app in Applications; found 0` | The path is not an app archive. | Pass the `.xcarchive` itself, not a folder inside it. |
 | `Could not decode embedded.mobileprovision` | The profile is damaged. | Re-archive. |
 
-**The audit fails on a bare `.app` but passes on the archive.** A `.app` from a plain build is unstripped and still contains debug paths. If the checkout directory's name contains `iosparkle`, the raw-byte check matches those paths and fails with `Found N raw byte match(es) for iosparkle`. Audit the `.xcarchive` — its binary is stripped — or strip a copy first, as Xcode does: `xcrun strip -D MyApp.app/MyApp`. Real residue survives stripping; debug paths do not.
+**The audit fails on a bare `.app` but passes on the archive.** A `.app` from a plain build is unstripped and still contains debug paths. If the checkout directory's name contains `iosparkle`, the raw-byte check matches those paths and fails with `Found N raw byte match(es) for iosparkle`. Audit the `.xcarchive` (its binary is stripped), or strip a copy first, as Xcode does: `xcrun strip -D MyApp.app/MyApp`. Real residue survives stripping; debug paths do not.
 
 **The audit passes when it should fail.** Two things make an audit meaningless:
 

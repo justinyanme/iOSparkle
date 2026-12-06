@@ -49,6 +49,10 @@ COMMENT_PREFIX = {
 }
 
 
+def escape_code(source):
+    return re.sub(r"-(?=-)", "&#45;", escape(source))
+
+
 def inline(source, link):
     parts = []
     end = 0
@@ -58,7 +62,7 @@ def inline(source, link):
             code = token.group("code")[1:-1]
             if code.startswith(" ") and code.endswith(" ") and code.strip():
                 code = code[1:-1]
-            parts.append(f"<code>{escape(code)}</code>")
+            parts.append(f"<code>{escape_code(code)}</code>")
         elif token.group("label"):
             url = escape(link(token.group("url")))
             parts.append(f'<a href="{url}">{inline(token.group("label"), link)}</a>')
@@ -127,10 +131,10 @@ def code_block(source, language=""):
     parts = []
     end = 0
     for kind, token in syntax_tokens(source, language):
-        parts.append(escape(source[end:token.start()]))
-        parts.append(f'<span class="syntax-{kind}">{escape(token[0])}</span>')
+        parts.append(escape_code(source[end:token.start()]))
+        parts.append(f'<span class="syntax-{kind}">{escape_code(token[0])}</span>')
         end = token.end()
-    parts.append(escape(source[end:]))
+    parts.append(escape_code(source[end:]))
     content = "".join(parts)
     label = f' class="language-{escape(language)}"' if language else ""
     return f"<pre><code{label}>{content}</code></pre>"
@@ -186,15 +190,17 @@ def marker_type(match):
 
 
 class Markdown:
-    def __init__(self, link, table_label="Scrollable table"):
+    def __init__(self, link, table_label="Scrollable table", anchor_label="Link to section: {}"):
         self.link = link
         self.table_label = table_label
+        self.anchor_label = anchor_label
         self.anchors = set()
         self.headings = []
 
     def heading(self, label, level):
         label = inline(label, self.link)
-        plain = unescape(re.sub(r"<[^>]+>", "", label)).lower()
+        plain_text = unescape(re.sub(r"<[^>]+>", "", label))
+        plain = plain_text.lower()
         slug = re.sub(r"[^\w -]", "", plain).replace(" ", "-")
         anchor = slug
         suffix = 0
@@ -203,7 +209,11 @@ class Markdown:
             anchor = f"{slug}-{suffix}"
         self.anchors.add(anchor)
         self.headings.append(anchor)
-        return f'<h{level} id="{escape(anchor)}">{label}</h{level}>'
+        permalink = ""
+        if level in (2, 3):
+            aria = escape(self.anchor_label.format(plain_text.strip()))
+            permalink = f'<a class="heading-anchor" href="#{escape(anchor)}" aria-label="{aria}">#</a>'
+        return f'<h{level} id="{escape(anchor)}">{label}{permalink}</h{level}>'
 
     def list_block(self, lines, index, first):
         kind = marker_type(first)
