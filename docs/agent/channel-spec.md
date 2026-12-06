@@ -60,7 +60,7 @@ Everything after the Feed is fetched by a bare HTTPS client that attaches nothin
 
 - A Channel is identified by its **Channel URL**, the HTTPS URL of the directory. A trailing slash is optional; readers treat both forms alike.
 - The Feed URL is the Channel URL with `feed.json` appended as a path component.
-- The Channel URL SHOULD carry no query string or fragment. To make a Channel URL hard to guess, use a secret path prefix (see [10.2](#102-option-a-capability-url-pure-static)), never a query parameter.
+- The Channel URL SHOULD carry no query string or fragment. To make a public Channel URL hard to guess, use a secret path prefix (see [10.3](#103-option-b-capability-url-pure-static)), never a query parameter.
 
 ### 3.2 Package naming and immutability
 
@@ -78,7 +78,7 @@ A reader must never see a Feed that points at a missing file. Either publish to 
 3. `feed.json`.
 4. `index.html`.
 
-Never overwrite a package in place while it may be in use; see [10.5](#105-five-guaranteed-failures), item 5.
+Never overwrite a package in place while it may be in use; see [10.6](#106-five-guaranteed-failures), item 5.
 
 ## 4. The Feed: `feed.json` v1
 
@@ -160,7 +160,7 @@ The schema is the publisher's contract. Two rules of the wire format go beyond w
 | `bundleId` | string | **Yes** | Non-empty. Equal to the package's `CFBundleIdentifier`. | The Host App discards a Feed whose `bundleId` differs from its own. |
 | `version` | string | **Yes** | Non-empty. Equal to the package's `CFBundleShortVersionString`, for example `1.4.0`. | Display only; never compared. |
 | `build` | integer | **Yes** | `>= 1`. Equal to the package's `CFBundleVersion`, and to `<build>` in the package filename. | The only update comparison: an update exists when `feed.build` is greater than the running app's `CFBundleVersion`. |
-| `manifestURL` | string | No | Absolute `https` URL with a host. No default when present. | The manifest's location. Omit for a static Channel, where the manifest is `manifest.plist` in the Channel directory. Set it when the manifest is served from elsewhere or by a dynamic gate ([10.3](#103-option-b-bearer-protected-feed-with-short-lived-links)). |
+| `manifestURL` | string | No | Absolute `https` URL with a host. No default when present. | The manifest's location. Omit for a static Channel, where the manifest is `manifest.plist` in the Channel directory. Set it when the manifest is served from elsewhere or by a dynamic gate ([10.4](#104-option-c-bearer-protected-feed-with-short-lived-links)). |
 | `publishedAt` | string | No | ISO 8601 / RFC 3339: `YYYY-MM-DDThh:mm:ss`, optional `.fraction` of up to nine digits, then `Z` or `±hh:mm`. | Display. |
 | `commit` | string | No | Any text. SHOULD be the 7 to 40 hex characters of the source revision. | Display; the first seven characters are shown. |
 | `minimumOSVersion` | string | No | Dot-separated integers, such as `17.0` or `17.0.1`. | Devices on an older OS are never offered the update. A value that is not dot-separated integers has the same effect as an impossible version: the build is uninstallable. |
@@ -505,7 +505,7 @@ The third command requests a single byte, which also shows the package's full si
 
 ## 10. Private Channels
 
-A private Channel restricts who can read the Feed and download the package. Because of the two-process model in [2](#2-how-ios-consumes-a-channel), only two places can enforce access: the Channel URL itself, and the one request the Host App makes.
+A private Channel restricts who can read the Feed and download the package. Because of the two-process model in [2](#2-how-ios-consumes-a-channel), only three places can enforce access: the network boundary, the Channel URL itself, and the one request the Host App makes.
 
 ### 10.1 What cannot work
 
@@ -517,9 +517,22 @@ Each of the following fails at the system installer, every time:
 - **An interactive login redirect** (an identity-aware proxy that answers with a sign-in page).
 - **Certificate exceptions in the Host App**, self-signed certificates, and `localhost`/`127.0.0.1` origins.
 
-### 10.2 Option A: capability URL (pure static)
+### 10.2 Option A: private network with a publicly trusted certificate (pure static, recommended)
 
-Make the Channel URL unguessable and serve it from any static host.
+Keep the Channel off the public internet altogether by serving the plain four-file directory on a private network:
+
+- **Tailscale Serve (`*.ts.net`):** publishes a directory or local port inside your tailnet with an automatically issued Let's Encrypt certificate.
+- **Private LAN or tunnel (`WireGuard` / `Surge Ponte`) with ACME `DNS-01`:** local or split-horizon DNS resolves your own domain to an internal host, while ACME `DNS-01` obtains a publicly trusted Let's Encrypt certificate via DNS TXT records with no inbound port 80/443 open. On office/home Wi-Fi, devices need neither a VPN app nor a custom root CA.
+
+Rules and behavior:
+
+- Raw LAN IP addresses, plain `http://`, and untrusted self-signed certificates fail at the system installer.
+- When a device is off the private network (such as on cellular), the Host App's automatic Feed check times out silently (`4s` default `requestTimeout`) without surfacing error UI, and resumes normally once back on the network.
+- This option needs zero auth code, eliminates public exposure, and SHOULD be the default choice whenever testers can reach a shared private network.
+
+### 10.3 Option B: capability URL (pure static)
+
+Make a public Channel URL unguessable and serve it from any static host.
 
 ```text
 https://ota.example.com/<secret>/my-app-dev/
@@ -529,9 +542,9 @@ https://ota.example.com/<secret>/my-app-dev/
 - Every file in the Channel is reachable by anyone who knows the URL, and nothing else is. The provisioning profile remains the hard gate: a package only installs on a device it lists.
 - Disable directory listings. Send `X-Robots-Tag: noindex` and `Referrer-Policy: no-referrer`. Keep the URL out of logs and public repositories.
 - To revoke, publish to a new prefix and ship a new Host App build that points at it.
-- This option never expires and needs no code. It SHOULD be the default choice for personal and small-team Channels.
+- This option never expires and needs no code. It SHOULD be the default choice when testers cannot join a shared private network and per-user revocation is not needed.
 
-### 10.3 Option B: bearer-protected Feed with short-lived links
+### 10.4 Option C: bearer-protected Feed with short-lived links
 
 When the Feed must be revocable per user, protect the one request the Host App makes and hand the system installer unguessable, short-lived URLs.
 
@@ -576,16 +589,15 @@ URL              = "https://" + <host> + path + "?" + query + "&X-Amz-Signature=
 
 The host is the S3 regional host, or `<account id>.r2.cloudflarestorage.com` for R2. R2's custom domains do not validate SigV4 parameters, so the presigned URL must use that account host.
 
-### 10.4 Choosing
+### 10.5 Choosing
 
 | Need | Choose |
 | --- | --- |
-| Personal devices or a small team; no code | [Option A](#102-option-a-capability-url-pure-static) |
-| Revoke a tester's access without rebuilding; packages in a private bucket | [Option B](#103-option-b-bearer-protected-feed-with-short-lived-links) |
+| Personal devices or internal teams; no code (recommended) | [Option A](#102-option-a-private-network-with-a-publicly-trusted-certificate-pure-static-recommended) |
+| External testers without private-network access; no code | [Option B](#103-option-b-capability-url-pure-static) |
+| Revoke a tester's access without rebuilding; packages in a private bucket | [Option C](#104-option-c-bearer-protected-feed-with-short-lived-links) |
 
-A trusted private network is a third way to keep a Channel private with no code at all: serve it from a host reachable only through the team's VPN, under a publicly trusted certificate.
-
-### 10.5 Five guaranteed failures
+### 10.6 Five guaranteed failures
 
 1. **Encoding the manifest URL with a permissive character set.** `&`, `=`, and `+` left bare truncate the manifest URL at the first `&`; a `+` decoded as a space corrupts a token. Every device fails with `403` or a manifest error. Use the encoder in [6.3](#63-reference-implementations).
 2. **Storing a presigned package URL in a static manifest.** It stops working when it expires — after at most seven days — and then no device can update until the next publish. Mint package URLs when the manifest is requested.

@@ -38,6 +38,7 @@ CHAPTERS = {
     "self-hosting": "Serve public or private Channels over HTTPS.",
     "cli-and-audit": "Use the CLI to publish, verify, and run the App Store Audit.",
     "troubleshooting": "Diagnose update, installation, publishing, and audit failures.",
+    "faq": "Answers on signing, device installation, private networks, and App Store compliance.",
 }
 AGENT_FILES = {
     "agent/channel-spec.md": (
