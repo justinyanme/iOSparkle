@@ -7,18 +7,24 @@ description: Add iOSparkle over-the-air self-update to an iOS Host App and prove
 
 Make the development variant of a Host App update itself from a Channel, and prove that the App Store archive carries none of it. Five steps, in order. Each ends in a check; do not start the next step before the check passes.
 
+> **In-session execution.** Follow this guide directly in the current conversation on the user's repository. Never write, copy, or install this file into `~/.claude`, `~/.agents`, or any directory in the user's project unless the user explicitly asks you to install it as a local skill.
+
 Names throughout: the shipping app is `MyApp` (`com.example.myapp`), the development app is `MyAppDev` (`com.example.myapp.dev`), the Channel is `https://ota.example.com/my-app-dev/`. Substitute the project's real names.
 
 ## Rules that do not bend
 
+- **In-session execution only.** Execute these steps in memory in the current session; never persist or copy this skill file onto disk (`~/.claude`, `~/.agents`, or the repository) unless explicitly requested.
+- **Zero edits before alignment.** Do not create, edit, or delete any repository file until Step 2 is confirmed by the user.
 - **Red line — an explicit condition.** Every `import iOSparkle` and every use of its types sits inside `#if IOSPARKLE_ENABLED` (or a development flag the project already defines), and that condition is set only in the build settings of the development variant. The condition is never `#if canImport(iOSparkle)`: once the development variant has been built, its `iOSparkle.swiftmodule` stays in the shared products directory, `canImport` turns `true` in the shipping target too, and that target does not link the library. `Debug` then fails to link; `Release` (`-O`) inlines the `itms-services://` literal across the module boundary and can exit `0` with no warning.
 - **A `.dev` bundle identifier** on every target or configuration that links iOSparkle. iOS refuses to install an OTA package over an App Store build with the same identifier.
 - **One updater, on the main actor.** `IOSparkleUpdater` is `@MainActor`: create it in a SwiftUI `App` or `View`, in a `UIResponder` subclass, or in a type marked `@MainActor`.
 - **Done means audited.** `iosparkle audit-appstore` exits `0` on the shipping archive and exits non-zero on the development archive. A build that compiles is not done.
 
-## 1. Survey the project
+## 1. Survey the project (silent, read-only)
 
-Find what defines targets, configurations, and dependencies, and read it.
+Before asking the user any questions and before touching any file, inspect the repository read-only to gather every objective fact about the Host App.
+
+Find what defines targets, configurations, and dependencies, and read it:
 
 | The project is defined by | Read |
 | --- | --- |
@@ -33,17 +39,66 @@ xcodebuild -showBuildSettings -project MyApp.xcodeproj -scheme MyApp -configurat
 grep -nE 'SwiftPackage|SWIFT_ACTIVE_COMPILATION_CONDITIONS|EXCLUDED_SOURCE_FILE_NAMES' MyApp.xcodeproj/project.pbxproj
 ```
 
-Also find: the app's entry point (SwiftUI `App`, or UIKit `AppDelegate` / `SceneDelegate`), its Settings screen, and any development flag the project already defines — a condition set only on a development target or configuration.
+Also inspect, read-only:
 
-**Done when** a table has one row per target and configuration with its bundle identifier, `SWIFT_OPTIMIZATION_LEVEL`, compilation conditions, and whether iOSparkle is linked — and it names the shipping target, the development variant, and the condition to use.
+- the app's UI toolkit and entry point (SwiftUI `App`, or UIKit `AppDelegate` / `SceneDelegate`), its Settings screen, and any development flag the project already defines (a condition set only on a development target or configuration);
+- existing publishing, build, or CI scripts (`fastlane/Fastfile`, `Makefile`, `scripts/*`, `.github/workflows/*`, etc.);
+- whether `iosparkle` is already on `PATH` (`command -v iosparkle`).
 
-## 2. Choose the isolation pattern
+**Never ask the user codebase facts readable from the repository** — do not ask whether the project uses `.xcodeproj`, Tuist, or XcodeGen, whether it uses SwiftUI or UIKit, what targets, configurations, or bundle identifiers already exist, or whether `iosparkle` is on `PATH`.
 
-1. A second app target already serves as the development variant (its own bundle identifier, the app's sources): **Dual-Target**, using it.
-2. No such target, and XcodeGen or Tuist generates the project: **Dual-Target**, adding an `<App>Dev` target (step 3 shows the declaration).
-3. A hand-maintained `.xcodeproj` with a single target: **Single-Target**, adding a `DevOTA` configuration (step 3 provides the script).
+**Done when** you have collected (with zero files modified): a table with one row per target and configuration (bundle identifier, `SWIFT_OPTIMIZATION_LEVEL`, compilation conditions, and whether iOSparkle is linked), the app entry point and Settings screen path, any existing publishing/CI files, and `iosparkle` CLI availability.
 
-**Done when** the pattern is chosen and three names are fixed: the development target or configuration, its `.dev` bundle identifier, and the condition.
+## 2. Align with the user (interactive decision tree)
+
+**Hard zero-edit gate:** Do NOT create, edit, or delete any repository file until the user confirms all relevant decisions below.
+
+### Language and presentation
+
+- **Match language automatically.** Conduct this alignment in the user's language, or fall back to the language used in repository agent instructions (`AGENTS.md` / `CLAUDE.md`). Default to concise English when no language cue exists.
+- **Native question tool first.** If your host provides a native interactive multiple-choice question tool (such as `AskUserQuestion` or `ask_question`), use it for each round and place the recommendation derived from Step 1 first, prefixed with `(Recommended)`.
+- **Structured text fallback.** If no native question tool is available (or when open-ended text such as a custom Channel URL is needed), present numbered items in this exact form:
+
+  ```markdown
+  ❓ **Q1** - **<Title>**: <Concise decision grounded in Step 1 findings>
+
+  ➡️ <Recommended answer>
+  ```
+
+  Word every item so replying `"yes"` / `"同意"` accepts every recommendation at once.
+- **Explicit one-shot override.** If the user explicitly instructed you upfront to accept all recommended defaults and proceed immediately, summarize the resolved decisions briefly and continue directly to Step 3.
+
+### Frontier rounds
+
+Ask only decisions whose prerequisites are settled. Defer conditional downstream questions to follow-up rounds so simple setups are not flooded with irrelevant options.
+
+**Round 1** — cover these four decision domains with recommendations tailored to your Step 1 survey:
+
+1. **Isolation pattern & variant identity**
+   - Default recommendation from Step 1:
+     1. A second app target already serves as the development variant (its own bundle identifier, the app's sources): **Dual-Target**, reusing it.
+     2. No such target, and XcodeGen or Tuist generates the project: **Dual-Target**, adding an `<App>Dev` target.
+     3. A hand-maintained `.xcodeproj` with a single target: **Single-Target**, adding a `DevOTA` configuration.
+   - Confirm the `.dev` bundle identifier (e.g., `com.example.myapp.dev`), display name and app icon distinction (so the development build sits recognizably beside the App Store build), and the explicit compilation condition (`IOSPARKLE_ENABLED`, or an existing dev-only flag discovered in Step 1).
+2. **Channel URL & access control**
+   - Confirm the real HTTPS `channelURL` for the development variant — or offer an explicit placeholder URL (e.g., `https://ota.example.com/<app>-dev`) when no live HTTPS domain is ready yet, so you can still complete Host App isolation, pass the dual-archive **App Store Audit**, and optionally run a local `iosparkle publish --out` dry-run (and flag the placeholder prominently in the final report).
+   - Confirm whether the Channel uses public static HTTPS hosting or is a private Channel requiring custom `feedHeaders`.
+3. **In-app placement & lifecycle hooks**
+   - Confirm the exact Settings screen found in Step 1 where `IOSparkleDebugSection` (SwiftUI) or `IOSparkleDebugViewController` (UIKit) should be mounted.
+   - Ask whether any critical flow needs an `isBusy` suppression closure or a `beforeExitForInstall` hook (for example, flushing logs or databases; note that `IOSparkleUpdater` already saves `stateRestorationActivity` for open scenes before exit and caps the hook at `exitHookTimeout`, 2 seconds by default).
+   - Inform the user that `allowsAutomaticChecksInDebugBuilds` defaults to `false` — Xcode `Debug` builds suppress automatic foreground alerts while manual checks in Settings (`Check Now`) still fetch the Feed — and confirm keeping that default or setting it to `true`.
+4. **Publishing/CI automation & CLI acquisition**
+   - If Step 1 found publishing or CI files (`fastlane/Fastfile`, `Makefile`, `.github/workflows/*`, etc.), ask whether to also wire `iosparkle next-build` / `publish` / `verify` and the shipping `iosparkle audit-appstore` gate into them, or keep this change focused on the Host App only.
+   - If `iosparkle` was not found on `PATH` in Step 1, ask whether to download and `SHA256SUMS`-verify the official notarized `iosparkle-macos-universal.tar.gz` into a temporary directory for this session only, or install it into a user `PATH` directory such as `~/.local/bin`.
+
+**Conditional follow-up round(s)** — ask ONLY when Round 1 selects a branch with unsettled downstream details:
+
+- *Private Channel selected:* ask how `feedHeaders` / tokens should be supplied (for example, static header vs dynamic token closure) and whether to scaffold a presigned proxy Worker alongside the integration.
+- *Publishing/CI automation selected with unsettled target details:* ask for the upload target (`--ssh <user@host:/remote/dir>`, `--out <dir>` + S3/R2/CDN upload, etc.) and any commit or release-notes conventions.
+
+Repeat conditional follow-ups only until the frontier is empty and confirmed.
+
+**Done when** the user has confirmed every applicable decision (isolation pattern, development target or configuration, `.dev` bundle identifier, display name/icon distinction, compilation condition, Channel URL or explicit placeholder, access control, Settings screen & lifecycle hooks, `allowsAutomaticChecksInDebugBuilds`, publishing/CI scope, and CLI installation location if missing) and zero files have been modified yet.
 
 ## 3. Add the dependency and the condition
 
@@ -254,7 +309,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 From a UIKit screen, push `IOSparkleDebugViewController(updater: Updates.updater)` (3) on a navigation controller, inside the condition.
 
-Place the snippets where the project's structure calls for them: the `Updates` enum in one file of the shared sources, the modifier on the root view, the section in Settings. The Channel URL is the development variant's Channel. Add configuration only when the Host App needs it — a private Channel's Feed token, a busy flag, an exit hook:
+Place the snippets where the project's structure calls for them: the `Updates` enum in one file of the shared sources, the modifier on the root view, the section in Settings. The Channel URL is the development variant's Channel (or the explicit placeholder confirmed in Step 2). Add configuration only when the Host App needs it — a private Channel's Feed token, enabling automatic alerts in Xcode `Debug` builds, a busy flag, or an exit hook:
 
 ```swift
 #if IOSPARKLE_ENABLED
@@ -264,8 +319,9 @@ import iOSparkle
 enum Updates {
     private static let configuration = IOSparkleUpdater.Configuration(
         feedHeaders: ["Authorization": "Bearer <token>"],  // sent with every feed.json request; never reaches iOS's installer
+        allowsAutomaticChecksInDebugBuilds: false,         // default false: Xcode Debug builds skip automatic alerts; Settings Check Now still fetches the Feed
         isBusy: { CheckoutFlow.isActive },                 // no alert while true
-        beforeExitForInstall: { await Log.flush() }        // runs after the user taps Install, for at most 2 seconds
+        beforeExitForInstall: { await Log.flush() }        // runs after the user taps Install (after scene stateRestorationActivity is saved), for at most 2 seconds
     )
     static let updater = IOSparkleUpdater(                 // line 1 of the wiring snippet, with configuration
         channelURL: URL(string: "https://ota.example.com/my-app-dev")!,
@@ -275,7 +331,9 @@ enum Updates {
 #endif
 ```
 
-Declare the configuration in its own statement, as above. Written inline inside the `IOSparkleUpdater(…)` call, a `beforeExitForInstall` closure that awaits anything off the main actor is rejected by the Swift 6 compiler with `default argument cannot be both main actor-isolated and @concurrent`; the separate declaration compiles.
+`allowsAutomaticChecksInDebugBuilds` defaults to `false`, so omit it unless the user opted into automatic alerts during Xcode `Debug` sessions. Declare the configuration in its own statement, as above. Written inline inside the `IOSparkleUpdater(…)` call, a `beforeExitForInstall` closure that awaits anything off the main actor is rejected by the Swift 6 compiler with `default argument cannot be both main actor-isolated and @concurrent`; the separate declaration compiles.
+
+If the user opted into publishing/CI automation or a local `iosparkle publish --out` dry-run in Step 2, apply those confirmed script or workflow changes now as well.
 
 **Done when** both variants build with exit code `0`:
 
@@ -288,7 +346,21 @@ For the Single-Target pattern, use the one scheme with `-configuration DevOTA` a
 
 ## 5. Pass the gate
 
-The gate is the App Store Audit, run adversarially: the development archive is built first, and the shipping archive is built beside it, in one products directory. Xcode normally gives each archive its own products directory, which would hide the module the development variant left behind; `CONFIGURATION_BUILD_DIR` puts every archive in the same one. If `iosparkle` is not on `PATH`, build it from a checkout of the repository: `swift build -c release --package-path <checkout>/cli`.
+The gate is the App Store Audit, run adversarially: the development archive is built first, and the shipping archive is built beside it, in one products directory. Xcode normally gives each archive its own products directory, which would hide the module the development variant left behind; `CONFIGURATION_BUILD_DIR` puts every archive in the same one.
+
+If `iosparkle` is not on `PATH`, download and verify the signed, notarized macOS universal release archive from `https://github.com/justinyanme/iOSparkle/releases/latest` into the location confirmed in Step 2 (a temporary directory for this session, or a user `PATH` directory such as `~/.local/bin`):
+
+```sh
+IOSPARKLE_TMP="$(mktemp -d)"
+curl -fsSL https://github.com/justinyanme/iOSparkle/releases/latest/download/iosparkle-macos-universal.tar.gz -o "$IOSPARKLE_TMP/iosparkle-macos-universal.tar.gz"
+curl -fsSL https://github.com/justinyanme/iOSparkle/releases/latest/download/SHA256SUMS -o "$IOSPARKLE_TMP/SHA256SUMS"
+(cd "$IOSPARKLE_TMP" && shasum -a 256 --check SHA256SUMS && tar -xzf iosparkle-macos-universal.tar.gz)
+# Session-only: use "$IOSPARKLE_TMP/iosparkle" directly.
+# User PATH install (if requested in Step 2):
+#   mkdir -p "$HOME/.local/bin" && mv "$IOSPARKLE_TMP/iosparkle" "$HOME/.local/bin/iosparkle"
+```
+
+As a fallback when downloading a release binary is not possible, build from a checkout of this repository: `swift build -c release --package-path <checkout>/cli`.
 
 ```sh
 DD="$(pwd)/build/DerivedData"                  # absolute: package build steps run from the package's own directory
@@ -333,6 +405,6 @@ iosparkle audit-appstore build/MyAppDev-Release.xcarchive; echo "development: ex
 Finish with:
 
 - the pattern (Dual-Target or Single-Target), the development target or configuration, its bundle identifier, and the condition in use;
-- every file changed, with one line on what each change does;
+- every file changed, with one line on what each change does (including any publishing/CI scripts updated and where `iosparkle` was placed if downloaded);
 - the gate: both exit codes and the five check lines of the shipping audit;
-- the Channel URL the development variant points at, and the next step for the project — publishing with `iosparkle publish`, specified in the iOSparkle Channel Specification (`docs/agent/channel-spec.md`).
+- the Channel URL the development variant points at — **prominently flagging any placeholder `channelURL` (exact file and line) that must be replaced with the real HTTPS Channel URL before live OTA publishing** — and the next step for the project: publishing with `iosparkle publish`, specified in the iOSparkle Channel Specification (`docs/agent/channel-spec.md`).

@@ -13,7 +13,17 @@ It is a standalone Swift package in `cli/`, built only on macOS system framework
 
 ## Install
 
-Release builds of this repository publish a signed and notarized universal binary (`iosparkle-macos-universal.tar.gz`, with a `SHA256SUMS` file) on GitHub Releases. From a source checkout, build it yourself; it needs Swift 6 and macOS 13 or later.
+Download the signed and notarized universal binary (`iosparkle-macos-universal.tar.gz`) and its `SHA256SUMS` file from the [latest GitHub Release](https://github.com/justinyanme/iOSparkle/releases/latest), verify the checksum, and place `iosparkle` on your `PATH` (macOS 13 or later):
+
+```sh
+curl -fsSLO https://github.com/justinyanme/iOSparkle/releases/latest/download/iosparkle-macos-universal.tar.gz
+curl -fsSLO https://github.com/justinyanme/iOSparkle/releases/latest/download/SHA256SUMS
+shasum -a 256 --check SHA256SUMS
+tar -xzf iosparkle-macos-universal.tar.gz
+mkdir -p "$HOME/.local/bin" && mv iosparkle "$HOME/.local/bin/"
+```
+
+Alternatively, build from a source checkout (needs Swift 6 and macOS 13 or later):
 
 ```sh
 swift build -c release --package-path cli

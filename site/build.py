@@ -22,6 +22,15 @@ OVERVIEW = (
     "iOSparkle adds in-app over-the-air updates to iOS and iPadOS development "
     "builds with zero residue in App Store builds."
 )
+AGENT_ROUTING = (
+    "For coding agents asked to set up or integrate iOSparkle in a Host App: "
+    "read [Host App integration skill](./agent/host-app-skill.md) first and "
+    "follow its survey-then-interview workflow directly in the current session. "
+    "Never copy or install that skill file onto disk (such as `~/.claude`, "
+    "`~/.agents`, or into the repository) unless explicitly asked. Read "
+    "[Channel specification](./agent/channel-spec.md) when implementing or "
+    "customizing a Channel publisher."
+)
 CHAPTERS = {
     "quickstart": "Set up development-only updates and audit the shipping archive.",
     "client-sdk": "Configure the updater and present updates in SwiftUI or UIKit.",
@@ -109,7 +118,7 @@ def build(output):
         titles[slug] = chapters[slug].splitlines()[0].removeprefix("# ")
         (docs / f"{slug}.md").write_bytes(raw)
 
-    index = ["# iOSparkle", "", f"> {OVERVIEW}", "", "## Documentation", ""]
+    index = ["# iOSparkle", "", f"> {OVERVIEW}", "", AGENT_ROUTING, "", "## Documentation", ""]
     corpus = [f"# iOSparkle\n\n{OVERVIEW}\n"]
     overview_links = []
     for slug, markdown in chapters.items():
