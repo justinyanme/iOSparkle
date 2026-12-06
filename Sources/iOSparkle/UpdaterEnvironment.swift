@@ -94,7 +94,7 @@ extension IOSparkleUpdater {
         }
 
         struct SceneLifecycle {
-            enum Event {
+            enum Event: Equatable, Sendable {
                 case activated
                 case deactivated
                 case enteredBackground
@@ -108,27 +108,20 @@ extension IOSparkleUpdater {
                 Self(
                     observe: { receive in
                         #if canImport(UIKit)
-                        let center = NotificationCenter.default
-                        let events: [(Notification.Name, Event)] = [
-                            (UIScene.didActivateNotification, .activated),
-                            (UIScene.willDeactivateNotification, .deactivated),
-                            (UIScene.didEnterBackgroundNotification, .enteredBackground),
-                        ]
-                        let observers = events.map { name, event in
-                            center.addObserver(forName: name, object: nil, queue: .main) { notification in
-                                guard let scene = notification.object as? UIScene else { return }
-                                MainActor.assumeIsolated {
-                                    guard !windowScenesOnly || scene is UIWindowScene else { return }
-                                    // willDeactivate can arrive before activationState changes.
-                                    if event == .activated || !activeSceneExists(windowScenesOnly: windowScenesOnly, excluding: scene) {
-                                        receive(event)
-                                    }
-                                }
-                            }
-                        }
-                        return removal(of: observers, from: center)
+                        observeNotifications(
+                            center: .default,
+                            names: [
+                                (UIScene.didActivateNotification, .activated),
+                                (UIScene.willDeactivateNotification, .deactivated),
+                                (UIScene.didEnterBackgroundNotification, .enteredBackground),
+                            ],
+                            windowScenesOnly: windowScenesOnly,
+                            isWindowScene: { $0 is UIWindowScene },
+                            otherActiveSceneExists: { activeSceneExists(windowScenesOnly: windowScenesOnly, excluding: $0) },
+                            receive: receive
+                        )
                         #else
-                        return AnyCancellable {}
+                        AnyCancellable {}
                         #endif
                     },
                     hasActiveWindowScene: {
@@ -151,6 +144,29 @@ extension IOSparkleUpdater {
                         #endif
                     }
                 )
+            }
+
+            static func observeNotifications<Scene: AnyObject & Sendable>(
+                center: NotificationCenter,
+                names: [(Notification.Name, Event)],
+                windowScenesOnly: Bool,
+                isWindowScene: @escaping @MainActor (Scene) -> Bool,
+                otherActiveSceneExists: @escaping @MainActor (Scene) -> Bool,
+                receive: @escaping @MainActor (Event) -> Void
+            ) -> AnyCancellable {
+                let observers = names.map { name, event in
+                    center.addObserver(forName: name, object: nil, queue: .main) { notification in
+                        guard let scene = notification.object as? Scene else { return }
+                        MainActor.assumeIsolated {
+                            guard !windowScenesOnly || isWindowScene(scene) else { return }
+                            // willDeactivate can arrive before activationState changes.
+                            if event == .activated || !otherActiveSceneExists(scene) {
+                                receive(event)
+                            }
+                        }
+                    }
+                }
+                return removal(of: observers, from: center)
             }
 
             static func saveRestorationActivity<Scene>(

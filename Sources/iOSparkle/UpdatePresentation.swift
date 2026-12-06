@@ -113,18 +113,26 @@ enum AutomaticUpdateAlert {
         }
     }
 
-    static func makeAlert(for release: IOSparkleUpdater.Release, updater: IOSparkleUpdater) -> UIAlertController {
+    static func makeAlert(
+        for release: IOSparkleUpdater.Release,
+        updater: IOSparkleUpdater,
+        makeAction: (String, UIAlertAction.Style, @escaping @MainActor (UIAlertAction) -> Void) -> UIAlertAction = { title, style, handler in
+            UIAlertAction(title: title, style: style) { action in
+                MainActor.assumeIsolated { handler(action) }
+            }
+        }
+    ) -> UIAlertController {
         let strings = Strings()
         let alert = UIAlertController(
             title: strings[.updateAvailable], message: ReleaseDisplay.alertMessage(for: release), preferredStyle: .alert
         )
         let later = UpdateAlertAction.later
         let update = UpdateAlertAction.update
-        alert.addAction(UIAlertAction(title: strings[later.title], style: .cancel) { [weak updater] _ in
+        alert.addAction(makeAction(strings[later.title], .cancel) { [weak updater] _ in
             guard let updater else { return }
             later.perform(for: release, on: updater)
         })
-        let updateAction = UIAlertAction(title: strings[update.title], style: .default) { [weak updater] _ in
+        let updateAction = makeAction(strings[update.title], .default) { [weak updater] _ in
             guard let updater else { return }
             update.perform(for: release, on: updater)
         }

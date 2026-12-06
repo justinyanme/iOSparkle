@@ -321,4 +321,71 @@ struct UpdaterLifecycleTests {
         await waitForCheck(updater)
         #expect(presented == [119, 118])
     }
+
+    @Test func sceneLifecycleObserveNotificationsFiltersScenesAndCancelsObservers() {
+        final class FakeScene: Sendable {
+            let isWindow: Bool
+            init(isWindow: Bool) { self.isWindow = isWindow }
+        }
+        @MainActor
+        final class State {
+            var otherActive = true
+            var received: [Updater.Environment.SceneLifecycle.Event] = []
+        }
+
+        let center = NotificationCenter()
+        let activated = Notification.Name("UpdaterLifecycleTests.activated")
+        let deactivated = Notification.Name("UpdaterLifecycleTests.deactivated")
+        let backgrounded = Notification.Name("UpdaterLifecycleTests.backgrounded")
+        let names: [(Notification.Name, Updater.Environment.SceneLifecycle.Event)] = [
+            (activated, .activated),
+            (deactivated, .deactivated),
+            (backgrounded, .enteredBackground),
+        ]
+
+        let windowScene = FakeScene(isWindow: true)
+        let auxScene = FakeScene(isWindow: false)
+        let state = State()
+
+        var subscription = Updater.Environment.SceneLifecycle.observeNotifications(
+            center: center,
+            names: names,
+            windowScenesOnly: true,
+            isWindowScene: { (scene: FakeScene) in scene.isWindow },
+            otherActiveSceneExists: { _ in state.otherActive },
+            receive: { state.received.append($0) }
+        )
+
+        center.post(name: activated, object: nil)
+        center.post(name: activated, object: NSObject())
+        center.post(name: activated, object: auxScene)
+        #expect(state.received.isEmpty)
+
+        center.post(name: activated, object: windowScene)
+        center.post(name: deactivated, object: windowScene)
+        center.post(name: backgrounded, object: windowScene)
+        #expect(state.received == [.activated])
+
+        state.otherActive = false
+        center.post(name: deactivated, object: windowScene)
+        center.post(name: backgrounded, object: windowScene)
+        #expect(state.received == [.activated, .deactivated, .enteredBackground])
+
+        subscription.cancel()
+        center.post(name: activated, object: windowScene)
+        #expect(state.received == [.activated, .deactivated, .enteredBackground])
+
+        state.received.removeAll()
+        subscription = Updater.Environment.SceneLifecycle.observeNotifications(
+            center: center,
+            names: names,
+            windowScenesOnly: false,
+            isWindowScene: { (scene: FakeScene) in scene.isWindow },
+            otherActiveSceneExists: { _ in false },
+            receive: { state.received.append($0) }
+        )
+        center.post(name: activated, object: auxScene)
+        #expect(state.received == [.activated])
+        subscription.cancel()
+    }
 }
