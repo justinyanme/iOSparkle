@@ -82,7 +82,7 @@ Ask only decisions whose prerequisites are settled. Defer conditional downstream
    - Confirm the `.dev` bundle identifier (e.g., `com.example.myapp.dev`), display name and app icon distinction (so the development build sits recognizably beside the App Store build), and the explicit compilation condition (`IOSPARKLE_ENABLED`, or an existing dev-only flag discovered in Step 1).
 2. **Channel URL & access control**
    - Confirm the real HTTPS `channelURL` for the development variant — or offer an explicit placeholder URL (e.g., `https://ota.example.com/<app>-dev`) when no live HTTPS domain is ready yet, so you can still complete Host App isolation, pass the dual-archive **App Store Audit**, and optionally run a local `iosparkle publish --out` dry-run (and flag the placeholder prominently in the final report).
-   - Confirm whether the Channel uses public static HTTPS hosting or is a private Channel requiring custom `feedHeaders`.
+   - Confirm whether the Channel uses zero-header static HTTPS — recommended on a **private network** (`Tailscale Serve` `*.ts.net`, or a private LAN / VPN tunnel with an ACME `DNS-01` certificate, where off-network checks time out silently), or on a public host (such as a Capability URL) — versus a header-authenticated private Channel requiring custom `feedHeaders`.
 3. **In-app placement & lifecycle hooks**
    - Confirm the exact Settings screen found in Step 1 where `IOSparkleDebugSection` (SwiftUI) or `IOSparkleDebugViewController` (UIKit) should be mounted.
    - Ask whether any critical flow needs an `isBusy` suppression closure or a `beforeExitForInstall` hook (for example, flushing logs or databases; note that `IOSparkleUpdater` already saves `stateRestorationActivity` for open scenes before exit and caps the hook at `exitHookTimeout`, 2 seconds by default).
@@ -93,7 +93,7 @@ Ask only decisions whose prerequisites are settled. Defer conditional downstream
 
 **Conditional follow-up round(s)** — ask ONLY when Round 1 selects a branch with unsettled downstream details:
 
-- *Private Channel selected:* ask how `feedHeaders` / tokens should be supplied (for example, static header vs dynamic token closure) and whether to scaffold a presigned proxy Worker alongside the integration.
+- *Header-authenticated private Channel selected:* ask how `feedHeaders` / tokens should be supplied (for example, static header vs dynamic token closure) and whether to scaffold a presigned proxy Worker alongside the integration.
 - *Publishing/CI automation selected with unsettled target details:* ask for the upload target (`--ssh <user@host:/remote/dir>`, `--out <dir>` + S3/R2/CDN upload, etc.) and any commit or release-notes conventions.
 
 Repeat conditional follow-ups only until the frontier is empty and confirmed.

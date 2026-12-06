@@ -105,7 +105,7 @@ Keep the bucket's own compression off for the package. The default compressible 
 
 ## Tier 1: zero-code static
 
-Three ways to keep a Channel to yourself without writing any code. Each serves the plain four-file directory.
+Three ways to keep a Channel to yourself without writing any code. Each serves the plain four-file directory. **Hosting on a private network (the first two options below) is the recommended default**: it keeps development builds off the public internet with zero auth code, and off-network automatic checks time out silently (`4s` default) without showing errors. Use a public Capability URL only when testers cannot join a shared private network.
 
 ### Tailscale Serve
 
@@ -123,9 +123,9 @@ The Channel is then `https://<machine>.<tailnet>.ts.net/my-app-dev/`. Requiremen
 
 The certificate is valid for any client, but the hostname is published in Certificate Transparency logs; the content stays reachable only inside the tailnet. Serve's built-in file serving takes content types from the host's MIME database, so run the three checks above; if `.ipa` is not `application/octet-stream`, put nginx or Caddy in front and point `tailscale serve` at its port.
 
-### Own domain over a tunnel with a DNS-01 certificate
+### Own domain on a private LAN or tunnel with a DNS-01 certificate
 
-When the Channel must live on your own domain but its host is reachable only through a tunnel — WireGuard, Surge Ponte, a private network — the certificate must be publicly trusted even though no port is open to the internet. An ACME client in **DNS-01** mode proves control of the name through a DNS TXT record instead of an inbound HTTP request, so ports 80 and 443 never have to be reachable, and the certificate it obtains — from Let's Encrypt by default — is trusted by iOS like any other. Caddy with the Cloudflare DNS module does it in a few lines:
+When the Channel must live on your own domain on an internal network — either a plain office/home Wi-Fi LAN (where local or split-horizon DNS resolves `ota.example.com` to an internal host) or a tunnel such as WireGuard or Surge Ponte — the certificate must still be publicly trusted even though no port is open to the internet. An ACME client in **DNS-01** mode proves control of the name through a DNS TXT record instead of an inbound HTTP request, so ports 80 and 443 never have to be reachable, and the certificate it obtains — from Let's Encrypt by default — is trusted by iOS like any other, requiring neither a VPN app nor a custom root CA on a LAN. Raw LAN IP addresses and plain `http://` never work with the system installer. Caddy with the Cloudflare DNS module does it in a few lines:
 
 ```caddyfile
 ota.example.com {
@@ -145,11 +145,11 @@ ota.example.com {
 }
 ```
 
-certbot (`certonly --dns-cloudflare`), acme.sh (`--dns`), and lego work the same way with nginx. The iPhone resolves `ota.example.com` through the tunnel, so configure the tunnel's DNS to answer for that name; the system installer uses the same system resolver. A good first test is Safari on the device: if it can open the Feed URL, the system installer can too.
+certbot (`certonly --dns-cloudflare`), acme.sh (`--dns`), and lego work the same way with nginx. The iPhone resolves `ota.example.com` through the local Wi-Fi DNS or the tunnel, so configure that DNS to answer for that name; the system installer uses the same system resolver. A good first test is Safari on the device: if it can open the Feed URL, the system installer can too.
 
 ### Capability URL
 
-The simplest private Channel is unguessable rather than authenticated. Put a 256-bit secret in the path:
+When testers cannot join a private network, the simplest option is an unguessable URL rather than authentication. Put a 256-bit secret in the path:
 
 ```sh
 SECRET=$(openssl rand -hex 32)       # 64 hex characters
@@ -163,7 +163,7 @@ Any static host works: an R2 or S3 bucket behind a custom domain, Cloudflare Pag
 - To revoke access, publish to a new prefix and ship a new Host App build that points at it.
 - The provisioning profile remains the hard gate: even with the URL, a package installs only on a device the profile lists.
 
-This never expires, needs no code, and is the right default for personal and small-team Channels.
+This never expires, needs no code, and is the simplest option when testers cannot join a shared private network or tailnet.
 
 ## Tier 2: a dynamic presigner
 
@@ -361,7 +361,7 @@ Each of these fails at the system installer stage. None of them produces an erro
 
 | Situation | Use |
 | --- | --- |
-| Personal devices or a small team, no code | [Capability URL](#capability-url) |
-| Same, but only reachable over your own network | [Tailscale Serve](#tailscale-serve) or [own domain over a tunnel](#own-domain-over-a-tunnel-with-a-dns-01-certificate) |
+| Personal devices or internal teams (recommended default) | [Tailscale Serve](#tailscale-serve) or [own domain on a private LAN or tunnel](#own-domain-on-a-private-lan-or-tunnel-with-a-dns-01-certificate) |
+| External testers without private-network access, no code | [Capability URL](#capability-url) |
 | Revoke a tester's access without rebuilding; packages in a private bucket | [Dynamic presigner](#tier-2-a-dynamic-presigner) |
 | Public test distribution | Any static host with the [required headers](#required-response-headers) |

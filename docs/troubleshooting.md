@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Problems are grouped by where they show up: the alert, the Feed, the device, the build, publishing, and the App Store Audit. Start with the section that matches what you are seeing.
+Problems are grouped by where they show up: the alert, the Feed, the device, the build, publishing, and the App Store Audit. Start with the section that matches what you are seeing. For pre-adoption questions, private-network vs. public hosting choices, and common tester onboarding questions, see the [FAQ](faq.md).
 
 A tool that helps throughout: the **Developer Updates** screen. `IOSparkleDebugSection` in Settings shows the installed build, the Channel Feed, the exact reason an action is disabled, and buttons for **Check Now** and **Reset Dismissed Update**.
 

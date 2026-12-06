@@ -10,7 +10,7 @@ SITE = Path(__file__).resolve().parent
 PUBLIC = SITE / "public"
 CHAPTERS = (
     "quickstart", "client-sdk", "channel-and-feed-spec",
-    "self-hosting", "cli-and-audit", "troubleshooting",
+    "self-hosting", "cli-and-audit", "troubleshooting", "faq",
 )
 MIRRORS = {f"docs/{slug}.md": f"docs/{slug}.md" for slug in CHAPTERS}
 MIRRORS.update({
@@ -142,7 +142,7 @@ def main():
     targets = {f"./{path}" for path in MIRRORS if path.startswith(("docs/", "agent/"))}
     targets.add("./llms-full.txt")
     if set(index_links) != targets:
-        raise ValueError("llms.txt must link the six chapters, both agent resources, and the full text")
+        raise ValueError("llms.txt must link the seven chapters, both agent resources, and the full text")
     print(f"{len(required)} expected files present. Raw mirrors match their sources.")
     check_code_examples()
     for mount in ("/", "/iOSparkle/"):
