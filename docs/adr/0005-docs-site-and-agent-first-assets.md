@@ -17,7 +17,7 @@ status: accepted
    - **主题配色（Shepherd `Graphite / Paper` 成对色系）**：采用 Shepherd 官方主题库中的 `graphite-dark`（`#111113` 钛黑底、`#1c1c1f` 表面）与 `paper-light`（`#ececea` 石纹暖纸白底、`#fcfcfb` 表面），跟随系统深浅色并配右上角太阳/月亮一键切换，将全站高饱和色彩焦点收敛于品牌图标中的暖琥珀星芒（`#f1c177` / `#985a0b`），字体仅用 `SF Pro` 与 `SF Mono`。
    - **社交分享卡片、SEO 与隐私友好统计**：通过 `site/render_assets.py` 预渲染英 / 简 / 繁三语 `1200×630` `Graphite` Open Graph 卡片（`assets/og-*.png`）以及 `180×180` `apple-touch-icon.png` 和 `32×32` `favicon.png`；全站 27 个页面输出 `canonical`、Open Graph / Twitter Card 元数据、根目录 `robots.txt` 与含多语 `hreflang` 的 `sitemap.xml`，并接入隐私友好统计 Plausible（`stat.xyzrank.com`）。
    - **版式与文案克制度**：顶栏严格限制在 5 个元素（品牌、`Docs`、语言切换器、深浅色切换、`GitHub`），全站页脚保留克制的 `FAQ` 直达链接。语言切换器采用原型分支 `prototype/i18n-navbar` 定稿的 **Variant A 紧凑胶囊下拉**，与 `GitHub` 胶囊等高（`min-height: 44px`）的原生 `<details>` 触发器内含 16px 地球图标、当前语种短标 `EN` / `简` / `繁` 与下拉箭头。右对齐浮层以原生自称列出 `English`、`简体中文`、`繁體中文`（当前项带勾号与 `aria-current`），每项链接到同一页面的目标语种并保留显式 `?theme=` 参数。脚本增强外部点击与 `Esc` 收起并归还焦点。`scripts/verify-site.sh` 实测 `390px` 窄屏下顶栏五项单行、零横向滚动且浮层完整落在视口内。
-     首页首屏采用与顶栏对齐的桌面双栏栅格，左栏保留短标题、单句副标题和唯一 Agent 指令复制栏，右栏展示上半机身渐隐裁剪预览。中等视口采用居中单列，窄屏采用无外框的圆角应用窗口。预览展示 `Developer Updates` 的已安装组建分组与下方毛玻璃 `UIAlertController` 更新弹窗，三语界面标签复用客户端 `Strings.swift`。首页保持面向接入者的文案，首屏下方依次展示 3 行 **Host App** 接入、4 个 **Channel** 静态文件与 0 字节 **App Store Audit**。`Docs` 采用桌面 `200px` 侧栏双栏阅读器、移动端 `<details>` 折叠章节选择器，并在每章末尾配三语自适应的「上一章 / 下一章」翻页导览栏。
+     首页首屏采用与顶栏对齐的桌面双栏栅格，左栏保留短标题、单句副标题和唯一 Agent 指令复制栏，右栏展示上半机身渐隐裁剪预览。中等视口采用居中单列，窄屏采用无外框的圆角应用窗口。预览展示 `Developer Updates` 的已安装构建分组与下方毛玻璃 `UIAlertController` 更新弹窗，三语界面标签复用客户端 `Strings.swift`。首页保持面向接入者的文案，首屏下方依次展示 3 行 **Host App** 接入、4 个 **Channel** 静态文件与 0 字节 **App Store Audit**。`Docs` 采用桌面 `200px` 侧栏双栏阅读器、移动端 `<details>` 折叠章节选择器，并在每章末尾配三语自适应的「上一章 / 下一章」翻页导览栏。
 
 ## Considered Options
 
