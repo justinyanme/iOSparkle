@@ -149,6 +149,11 @@
       const label = button.querySelector("span");
       const originalLabel = label.textContent;
       let resetTimer;
+      const resetCopyButton = () => {
+        label.textContent = originalLabel;
+        delete button.dataset.copied;
+        button.style.minWidth = "";
+      };
       button.addEventListener("click", async () => {
         let value;
         try {
@@ -160,16 +165,18 @@
           label.textContent = text.tryAgain;
           return;
         }
-        clearTimeout(resetTimer);
         status.textContent = "";
         const copied = await writeClipboard(value);
         button.focus({ preventScroll: true });
+        clearTimeout(resetTimer);
         if (copied) {
+          button.style.minWidth = `${Math.ceil(button.getBoundingClientRect().width)}px`;
+          button.dataset.copied = "true";
           label.textContent = text.copied;
           status.textContent = text.copiedStatus;
-          resetTimer = setTimeout(() => { label.textContent = originalLabel; }, 2200);
+          resetTimer = setTimeout(resetCopyButton, 2200);
         } else {
-          label.textContent = originalLabel;
+          resetCopyButton();
           const dialog = document.querySelector(".copy-dialog");
           const field = dialog.querySelector("textarea");
           field.value = value;
