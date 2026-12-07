@@ -2,13 +2,18 @@
 
 from html import unescape
 from html.parser import HTMLParser
+import os
 from pathlib import Path
 import re
+import struct
 from urllib.parse import unquote, urljoin, urlsplit
+import xml.etree.ElementTree as ET
 
 SITE = Path(__file__).resolve().parent
 REPO = SITE.parent
 PUBLIC = SITE / "public"
+SITE_ORIGIN = os.environ.get("SITE_ORIGIN", "https://iosparkle.justinyan.app").rstrip("/")
+PLAUSIBLE_SCRIPT_SRC = "https://stat.xyzrank.com/js/pa-DGuaqCS_YWR2GOblJ3eJC.js"
 CHAPTERS = (
     "quickstart", "client-sdk", "channel-and-feed-spec",
     "self-hosting", "cli-and-audit", "troubleshooting", "faq",
@@ -18,6 +23,18 @@ LOCALES = {
     "": ("en", "docs"),
     "zh-hans/": ("zh-Hans", "docs/zh-Hans"),
     "zh-hant/": ("zh-Hant", "docs/zh-Hant"),
+}
+LOCALE_OG = {
+    "": ("en_US", "assets/og-en.png"),
+    "zh-hans/": ("zh_CN", "assets/og-zh-hans.png"),
+    "zh-hant/": ("zh_TW", "assets/og-zh-hant.png"),
+}
+PNG_SPECS = {
+    "assets/og-en.png": (1200, 630, 2),
+    "assets/og-zh-hans.png": (1200, 630, 2),
+    "assets/og-zh-hant.png": (1200, 630, 2),
+    "assets/apple-touch-icon.png": (180, 180, 2),
+    "assets/favicon.png": (32, 32, 6),
 }
 PAGES = ("", "docs/", *(f"docs/{slug}/" for slug in CHAPTERS))
 MIRRORS = {
@@ -30,7 +47,7 @@ MIRRORS.update({
     "LICENSE": "LICENSE",
     "TRADEMARKS.md": "TRADEMARKS.md",
 })
-SHARED = ("assets/", "agent/", "llms.txt", "llms-full.txt", "LICENSE", "TRADEMARKS.md")
+SHARED = ("assets/", "agent/", "llms.txt", "llms-full.txt", "LICENSE", "TRADEMARKS.md", "robots.txt", "sitemap.xml")
 SOURCE_FENCE = re.compile(r"( *)(`{3,}|~{3,})[ \t]*([\w+-]*)[ \t]*")
 RENDERED_CODE = re.compile(r'<pre><code(?: class="language-([\w+-]+)")?>(.*?)</code></pre>', re.S)
 HIGHLIGHT_SPAN = re.compile(r'<span class="syntax-(\w+)">([^<]*)</span>')
@@ -48,6 +65,14 @@ class Page(HTMLParser):
         self.switcher = []
         self.anchors = set()
         self.lang = None
+        self.title = ""
+        self._in_title = False
+        self.canonical = []
+        self.apple_touch_icons = []
+        self.theme_colors = []
+        self.meta_name = {}
+        self.meta_property = {}
+        self.scripts = []
         self.feed(path.read_text(encoding="utf-8"))
         self.close()
 
@@ -55,6 +80,26 @@ class Page(HTMLParser):
         attributes = dict(attrs)
         if tag == "html":
             self.lang = attributes.get("lang")
+        elif tag == "title":
+            self._in_title = True
+        elif tag == "link":
+            rel = attributes.get("rel")
+            if rel == "canonical" and "href" in attributes:
+                self.canonical.append(attributes["href"])
+            elif rel == "apple-touch-icon" and "href" in attributes:
+                self.apple_touch_icons.append((attributes["href"], attributes.get("sizes")))
+        elif tag == "meta":
+            name = attributes.get("name")
+            prop = attributes.get("property")
+            content = attributes.get("content")
+            if name == "theme-color":
+                self.theme_colors.append((content, attributes.get("media")))
+            elif name is not None and content is not None:
+                self.meta_name.setdefault(name, []).append(content)
+            if prop is not None and content is not None:
+                self.meta_property.setdefault(prop, []).append(content)
+        elif tag == "script" and "src" in attributes:
+            self.scripts.append((attributes["src"], "async" in attributes))
         language_link = (tag == "a" and "lang-option" in (attributes.get("class") or "").split()) or (
             tag == "link" and attributes.get("rel") == "alternate")
         if tag == "a" and language_link:
@@ -66,6 +111,14 @@ class Page(HTMLParser):
                 if value in self.anchors:
                     raise ValueError(f"Duplicate HTML id {value!r}")
                 self.anchors.add(value)
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
 
 
 def resolve(mount, path, link):
@@ -269,10 +322,131 @@ def check_home_pages():
     print(f"Home page headings and prompt-bar markup verified across {len(LOCALES)} languages.")
 
 
+def check_png_assets():
+    for rel, (expected_w, expected_h, expected_color_type) in PNG_SPECS.items():
+        data = (PUBLIC / rel).read_bytes()
+        if len(data) < 26 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+            raise ValueError(f"{rel}: invalid PNG header")
+        width, height, _, color_type = struct.unpack(">IIBB", data[16:26])
+        if (width, height) != (expected_w, expected_h):
+            raise ValueError(f"{rel}: expected {expected_w}x{expected_h}, found {width}x{height}")
+        if color_type != expected_color_type:
+            raise ValueError(f"{rel}: expected PNG color type {expected_color_type}, found {color_type}")
+    print(f"Verified {len(PNG_SPECS)} PNG assets (headers, IHDR dimensions, and alpha channels).")
+
+
+def check_page_metadata(pages):
+    expected_theme_colors = {
+        ("#ececea", "(prefers-color-scheme: light)"),
+        ("#111113", "(prefers-color-scheme: dark)"),
+    }
+    checked = 0
+    for prefix in LOCALES:
+        og_locale, og_image_rel = LOCALE_OG[prefix]
+        expected_alternates = sorted(
+            other_og for other_prefix, (other_og, _) in LOCALE_OG.items() if other_prefix != prefix
+        )
+        expected_og_image = f"{SITE_ORIGIN}/{og_image_rel}"
+        for page in PAGES:
+            rel = f"{prefix}{page}index.html"
+            parsed = pages[rel]
+            expected_canonical = f"{SITE_ORIGIN}/{prefix}{page}"
+            expected_og_type = "article" if page.startswith("docs/") and page != "docs/" else "website"
+            if parsed.canonical != [expected_canonical]:
+                raise ValueError(f"{rel}: expected canonical {expected_canonical!r}, found {parsed.canonical!r}")
+            description = parsed.meta_name.get("description", [])
+            if len(description) != 1 or not description[0]:
+                raise ValueError(f"{rel}: missing or duplicate meta description")
+            if parsed.meta_property.get("og:title") != [parsed.title] or not parsed.title:
+                raise ValueError(f"{rel}: og:title mismatch ({parsed.meta_property.get('og:title')!r} vs {parsed.title!r})")
+            if parsed.meta_property.get("og:description") != description:
+                raise ValueError(f"{rel}: og:description mismatch")
+            if parsed.meta_property.get("og:type") != [expected_og_type]:
+                raise ValueError(f"{rel}: expected og:type {expected_og_type!r}, found {parsed.meta_property.get('og:type')!r}")
+            if parsed.meta_property.get("og:url") != [expected_canonical]:
+                raise ValueError(f"{rel}: expected og:url {expected_canonical!r}, found {parsed.meta_property.get('og:url')!r}")
+            if parsed.meta_property.get("og:site_name") != ["iOSparkle"]:
+                raise ValueError(f"{rel}: expected og:site_name 'iOSparkle'")
+            if parsed.meta_property.get("og:locale") != [og_locale]:
+                raise ValueError(f"{rel}: expected og:locale {og_locale!r}, found {parsed.meta_property.get('og:locale')!r}")
+            if sorted(parsed.meta_property.get("og:locale:alternate", [])) != expected_alternates:
+                raise ValueError(
+                    f"{rel}: expected og:locale:alternate {expected_alternates!r}, "
+                    f"found {parsed.meta_property.get('og:locale:alternate')!r}"
+                )
+            og_images = parsed.meta_property.get("og:image", [])
+            if og_images != [expected_og_image]:
+                raise ValueError(f"{rel}: expected og:image {expected_og_image!r}, found {og_images!r}")
+            if not (PUBLIC / og_image_rel).is_file():
+                raise ValueError(f"{rel}: og:image target {og_image_rel} missing in site/public")
+            if parsed.meta_property.get("og:image:type") != ["image/png"]:
+                raise ValueError(f"{rel}: expected og:image:type 'image/png'")
+            if parsed.meta_property.get("og:image:width") != ["1200"]:
+                raise ValueError(f"{rel}: expected og:image:width '1200'")
+            if parsed.meta_property.get("og:image:height") != ["630"]:
+                raise ValueError(f"{rel}: expected og:image:height '630'")
+            og_alt = parsed.meta_property.get("og:image:alt", [])
+            if len(og_alt) != 1 or not og_alt[0]:
+                raise ValueError(f"{rel}: missing og:image:alt")
+            if parsed.meta_name.get("twitter:card") != ["summary_large_image"]:
+                raise ValueError(f"{rel}: expected twitter:card 'summary_large_image'")
+            if parsed.meta_name.get("twitter:title") != [parsed.title]:
+                raise ValueError(f"{rel}: twitter:title mismatch")
+            if parsed.meta_name.get("twitter:description") != description:
+                raise ValueError(f"{rel}: twitter:description mismatch")
+            if parsed.meta_name.get("twitter:image") != [expected_og_image]:
+                raise ValueError(f"{rel}: twitter:image mismatch")
+            if parsed.meta_name.get("twitter:image:alt") != og_alt:
+                raise ValueError(f"{rel}: twitter:image:alt mismatch")
+            if len(parsed.apple_touch_icons) != 1:
+                raise ValueError(f"{rel}: expected one apple-touch-icon link, found {parsed.apple_touch_icons!r}")
+            icon_href, icon_sizes = parsed.apple_touch_icons[0]
+            if resolve("/", rel, icon_href)[0] != "assets/apple-touch-icon.png" or icon_sizes != "180x180":
+                raise ValueError(f"{rel}: invalid apple-touch-icon {parsed.apple_touch_icons[0]!r}")
+            if set(parsed.theme_colors) != expected_theme_colors:
+                raise ValueError(f"{rel}: expected light & dark theme-color tags, found {parsed.theme_colors!r}")
+            if (PLAUSIBLE_SCRIPT_SRC, True) not in parsed.scripts:
+                raise ValueError(f"{rel}: missing async Plausible script {PLAUSIBLE_SCRIPT_SRC}")
+            checked += 1
+    print(f"Verified Open Graph, Twitter Card, canonical, icons, theme-color, and Plausible metadata across {checked} pages.")
+
+
+def check_robots_and_sitemap():
+    robots = (PUBLIC / "robots.txt").read_text(encoding="utf-8")
+    expected_sitemap_line = f"Sitemap: {SITE_ORIGIN}/sitemap.xml"
+    if expected_sitemap_line not in robots.splitlines():
+        raise ValueError(f"robots.txt missing {expected_sitemap_line!r}")
+
+    ns = {
+        "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
+        "xhtml": "http://www.w3.org/1999/xhtml",
+    }
+    root = ET.fromstring((PUBLIC / "sitemap.xml").read_text(encoding="utf-8"))
+    urls = root.findall("sm:url", ns)
+    expected_locs = [f"{SITE_ORIGIN}/{prefix}{page}" for prefix in LOCALES for page in PAGES]
+    found_locs = []
+    for url_el in urls:
+        loc_el = url_el.find("sm:loc", ns)
+        if loc_el is None or not loc_el.text:
+            raise ValueError("sitemap.xml contains <url> without <loc>")
+        found_locs.append(loc_el.text)
+        links = {
+            (el.attrib.get("hreflang"), el.attrib.get("href"))
+            for el in url_el.findall("xhtml:link", ns)
+            if el.attrib.get("rel") == "alternate"
+        }
+        if len(links) != 4:
+            raise ValueError(f"sitemap.xml <url> {loc_el.text} expected 4 xhtml:link alternates, found {links!r}")
+    if len(found_locs) != len(expected_locs) or set(found_locs) != set(expected_locs):
+        raise ValueError(f"sitemap.xml <loc> URLs mismatch: expected {len(expected_locs)}, found {len(found_locs)}")
+    print(f"Verified robots.txt and sitemap.xml ({len(found_locs)} canonical URLs with hreflang alternates).")
+
+
 def main():
     required = {
-        ".nojekyll", "llms.txt", "llms-full.txt",
-        "assets/site.css", "assets/site.js", "assets/sparkle.svg", *MIRRORS,
+        ".nojekyll", "llms.txt", "llms-full.txt", "robots.txt", "sitemap.xml",
+        "assets/site.css", "assets/site.js", "assets/sparkle.svg",
+        *PNG_SPECS, *MIRRORS,
         *(f"{prefix}{page}index.html" for prefix in LOCALES for page in PAGES),
     }
     for path in sorted(required):
@@ -301,6 +475,9 @@ def main():
     if set(index_links) != targets:
         raise ValueError("llms.txt must link the seven English chapters, both agent resources, and the full text")
     print(f"{len(required)} expected files present across {len(LOCALES)} languages. Raw mirrors match their sources.")
+    check_png_assets()
+    check_page_metadata(pages)
+    check_robots_and_sitemap()
     check_home_pages()
     check_code_examples()
     for mount in ("/", "/iOSparkle/"):

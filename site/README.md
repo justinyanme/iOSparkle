@@ -7,6 +7,13 @@ python3 site/build.py
 python3 -m http.server -d site/public
 ```
 
+To regenerate the committed Open Graph social cards (`og-en.png`, `og-zh-hans.png`,
+`og-zh-hant.png`), `apple-touch-icon.png`, and `favicon.png` in `site/assets/`:
+
+```sh
+python3 site/render_assets.py
+```
+
 Open http://localhost:8000/ for the site and append `?theme=light` or
 `?theme=dark` to preview either palette. The build regenerates the ignored
 `site/public/` directory. Edit the canonical Markdown in `docs/` and
