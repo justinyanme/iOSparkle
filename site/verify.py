@@ -255,7 +255,6 @@ class HomePage(HTMLParser):
         }
         self.main_children = []
         self.handoff_parts = []
-        self.handoff_text = []
         self._stack = []
         self._heading_buf = None
         self._code_buf = None
@@ -266,17 +265,19 @@ class HomePage(HTMLParser):
         return name in (attrs.get("class") or "").split()
 
     def _in_class(self, name):
-        return any(self._has_class(attrs, name) for _, attrs in self._stack)
+        return any(self._has_class(attrs, name) for _, attrs, _ in self._stack)
 
     def _in_tag(self, tag):
-        return any(name == tag for name, _ in self._stack)
+        return any(name == tag for name, _, _ in self._stack)
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
         if self._stack and self._stack[-1][0] == "main":
             self.main_children.append((tag, attributes))
+        handoff_text = None
         if self._in_class("handoff"):
-            self.handoff_parts.append((self._stack[-1][0], tag, attributes))
+            handoff_text = []
+            self.handoff_parts.append((self._stack[-1][0], tag, attributes, handoff_text))
         if tag in ("h1", "h2"):
             self._heading_buf = (tag, [])
         if self._in_class("hero") and self._in_class("prompt-bar"):
@@ -287,25 +288,27 @@ class HomePage(HTMLParser):
             elif tag == "code":
                 in_prompt_text = self._in_class("prompt-text")
                 in_agent_link = any(
-                    name == "a" and "data-agent-index" in a for name, a in self._stack
+                    name == "a" and "data-agent-index" in a for name, a, _ in self._stack
                 )
                 if not in_prompt_text:
                     self.prompt_outer_code = True
                 elif in_agent_link:
                     self._code_buf = []
             elif tag == "svg" and any(
-                name == "button" and a.get("data-copy") == "prompt" for name, a in self._stack
+                name == "button" and a.get("data-copy") == "prompt" for name, a, _ in self._stack
             ):
                 self.prompt_icons.update((attributes.get("class") or "").split())
-        self._stack.append((tag, attributes))
+        self._stack.append((tag, attributes, handoff_text))
 
     def handle_data(self, data):
         if self._heading_buf is not None:
             self._heading_buf[1].append(data)
         if self._code_buf is not None:
             self._code_buf.append(data)
-        if data.strip() and self._in_class("handoff"):
-            self.handoff_text.append((self._stack[-1][0], data.strip()))
+        # Keep inline markup's text in the containing heading or paragraph.
+        for _, _, handoff_text in self._stack:
+            if handoff_text is not None:
+                handoff_text.append(data)
         if data.strip() and self._in_class("hero") and self._in_class("phone"):
             for name, parts in self.preview_text.items():
                 if self._in_class(name):
@@ -329,26 +332,33 @@ def check_handoff(rel, home):
     if sections != [("section", "hero"), ("section", "handoff"), ("div", "overview")]:
         raise ValueError(f"{rel}: the handoff must sit between the complete hero and technical overview")
 
-    step = [("ol", "li"), ("li", "span"), ("li", "h3"), ("li", "p")]
-    expected_parts = [("section", "h2"), ("section", "ol"), *step, ("p", "code"),
-                      *step, *step, ("section", "p"), ("p", "strong"), ("p", "span")]
-    if [(parent, tag) for parent, tag, _ in home.handoff_parts] != expected_parts:
+    parts = [(parent, tag, attrs, "".join(chunks).strip())
+             for parent, tag, attrs, chunks in home.handoff_parts]
+    structure = [part for part in parts if part[1] in {"h2", "ol", "li", "h3", "p"}]
+    step = [("ol", "li"), ("li", "h3"), ("li", "p")]
+    expected_parts = [("section", "h2"), ("section", "ol"), *(step * 3), ("section", "p")]
+    if [(parent, tag) for parent, tag, _, _ in structure] != expected_parts:
         raise ValueError(f"{rel}: expected a handoff heading, three numbered changes, and a separate audit note")
 
     section = home.main_children[1][1]
-    heading_id = home.handoff_parts[0][2].get("id")
+    heading_id = structure[0][2].get("id")
     if section.get("id") != "project-changes" or not heading_id or section.get("aria-labelledby") != heading_id:
         raise ValueError(f"{rel}: project changes section must be addressable and labelled by its heading")
 
-    content = {}
-    for tag, text in home.handoff_text:
-        content.setdefault(tag, []).append(text)
-    if not content.get("h2") or len(content.get("h3", [])) != 3 or len(content.get("p", [])) < 3:
-        raise ValueError(f"{rel}: the handoff must have localized headings and descriptions")
-    spans = content.get("span", [])
-    if spans[:3] != ["1.", "2.", "3."] or content.get("code") != ["com.example.app.dev"]:
+    if any(not text for _, tag, _, text in structure if tag in {"h2", "h3"}):
+        raise ValueError(f"{rel}: the handoff must have localized headings")
+    descriptions = [text for parent, tag, _, text in structure if (parent, tag) == ("li", "p")]
+    for number, description in enumerate(descriptions, 1):
+        if not description:
+            raise ValueError(f"{rel}: project change {number} requires a nonempty description")
+    numbers = [text for parent, _, attrs, text in parts
+               if parent == "li" and "step-number" in (attrs.get("class") or "").split()]
+    code = [text for _, tag, _, text in parts if tag == "code"]
+    bundle_id = "com.example.app.dev"
+    if numbers != ["1.", "2.", "3."] or code != [bundle_id] or bundle_id not in descriptions[0]:
         raise ValueError(f"{rel}: expected changes numbered 1–3 and the example .dev Bundle ID")
-    if "App Store" not in " ".join(content.get("strong", [])) or "iOSparkle" not in " ".join(spans[3:]):
+    audit_note = structure[-1][3]
+    if "App Store" not in audit_note or "iOSparkle" not in audit_note:
         raise ValueError(f"{rel}: expected the App Store assurance and the iOSparkle audit in the note")
 
 
