@@ -7,7 +7,8 @@
         <div class="prompt-bar">
           <span class="prompt-text">$prompt</span>
           <button class="button primary" type="button" data-copy="prompt">
-            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+            <svg class="icon-copy" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>
+            <svg class="icon-check" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
             <span>$copy_for_agent</span>
           </button>
         </div>
@@ -17,18 +18,32 @@
     <figure class="phone" role="img" aria-label="$phone_label">
       <div class="phone-status" aria-hidden="true">
         <span>9:41</span>
-        <svg viewBox="0 0 38 12" width="38" height="12" aria-hidden="true" fill="currentColor">
-          <path d="M1 8h2v3H1zm4-2h2v5H5zm4-2h2v7H9zm4-2h2v9h-2z"/>
-          <rect x="20" y="2" width="15" height="8" rx="2" fill="none" stroke="currentColor"/>
-          <rect x="22" y="4" width="11" height="4" rx="1"/><path d="M36 4h1v4h-1z"/>
+        <svg viewBox="0 0 46 12" width="46" height="12" aria-hidden="true" fill="currentColor">
+          <path d="M1 8h2v3H1zm3-2h2v5H4zm3-2h2v7H7zm3-2h2v9h-2z"/>
+          <path d="M15 4a8 8 0 0 1 10 0m-8 2.5a4.8 4.8 0 0 1 6 0M19 9a1.6 1.6 0 0 1 2 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <rect x="28" y="2" width="15" height="8" rx="2" fill="none" stroke="currentColor"/>
+          <rect x="30" y="4" width="11" height="4" rx="1"/><path d="M44 4.5h1.5v3H44z"/>
         </svg>
       </div>
-      <p class="phone-installed" aria-hidden="true">$phone_installed</p>
+      <div class="ios-navbar" aria-hidden="true">
+        <span class="ios-back"><svg viewBox="0 0 12 16" width="12" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m8.5 2.5-5.5 5.5 5.5 5.5"/></svg><span>$ios_settings</span></span>
+        <span class="ios-nav-title">$ios_dev_updates</span>
+      </div>
+      <div class="ios-sheet" aria-hidden="true">
+        <div class="ios-group">
+          <div class="ios-group-header">$ios_installed_header</div>
+          <dl class="ios-rows">
+            <div class="ios-row"><dt>$ios_version</dt><dd class="ios-val">1.3.9 (117)</dd></div>
+            <div class="ios-row"><dt>Bundle ID</dt><dd class="ios-val ios-mono">com.myapp.dev</dd></div>
+          </dl>
+        </div>
+      </div>
       <div class="phone-scrim" aria-hidden="true"></div>
       <div class="update-alert" aria-hidden="true">
         <div class="alert-copy">
-          <p>$alert_title</p>
-          <code>1.4.0 (118) · 79806e2 · 24.4 MB</code>
+          <p class="alert-title">$alert_title</p>
+          <p class="alert-meta">1.4.0 (118) · 79806e2 · 24.4 MB</p>
+          <p class="alert-notes">$alert_notes</p>
         </div>
         <div class="alert-actions"><span>$alert_later</span><strong>$alert_update</strong></div>
       </div>

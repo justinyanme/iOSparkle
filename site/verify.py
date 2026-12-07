@@ -235,6 +235,11 @@ EXPECTED_CJK_HERO_TITLES = {
     "zh-hans/index.html": "iOS 开发 App 内自更新",
     "zh-hant/index.html": "iOS 開發 App 內自動更新",
 }
+EXPECTED_HOME_PREVIEWS = {
+    "en": ("Developer Updates", "Update Available", "Later", "Update"),
+    "zh-Hans": ("开发版更新", "发现新版本", "稍后", "更新"),
+    "zh-Hant": ("開發版更新", "有可用更新", "稍後", "更新"),
+}
 
 
 class HomePage(HTMLParser):
@@ -244,6 +249,10 @@ class HomePage(HTMLParser):
         self.prompt_text_found = False
         self.prompt_outer_code = False
         self.prompt_agent_code = []
+        self.prompt_icons = set()
+        self.preview_text = {
+            name: [] for name in ("ios-nav-title", "ios-val", "alert-title", "alert-meta", "alert-actions")
+        }
         self._stack = []
         self._heading_buf = None
         self._code_buf = None
@@ -277,6 +286,10 @@ class HomePage(HTMLParser):
                     self.prompt_outer_code = True
                 elif in_agent_link:
                     self._code_buf = []
+            elif tag == "svg" and any(
+                name == "button" and a.get("data-copy") == "prompt" for name, a in self._stack
+            ):
+                self.prompt_icons.update((attributes.get("class") or "").split())
         self._stack.append((tag, attributes))
 
     def handle_data(self, data):
@@ -284,6 +297,10 @@ class HomePage(HTMLParser):
             self._heading_buf[1].append(data)
         if self._code_buf is not None:
             self._code_buf.append(data)
+        if data.strip() and self._in_class("phone"):
+            for name, parts in self.preview_text.items():
+                if self._in_class(name):
+                    parts.append(data.strip())
 
     def handle_endtag(self, tag):
         if self._heading_buf is not None and self._heading_buf[0] == tag:
@@ -299,7 +316,7 @@ class HomePage(HTMLParser):
 
 
 def check_home_pages():
-    for prefix in LOCALES:
+    for prefix, (lang, _) in LOCALES.items():
         rel = f"{prefix}index.html"
         home = HomePage(PUBLIC / rel)
         if not home.prompt_text_found:
@@ -311,6 +328,20 @@ def check_home_pages():
                 f"{rel}: expected <a ... data-agent-index><code>/llms.txt</code></a> inside .prompt-text, "
                 f"found {home.prompt_agent_code!r}"
             )
+        if not {"icon-copy", "icon-check"} <= home.prompt_icons:
+            raise ValueError(f'{rel}: expected copy and check icons inside button[data-copy="prompt"]')
+        nav, title, later, update = EXPECTED_HOME_PREVIEWS[lang]
+        preview = {
+            "ios-nav-title": [nav],
+            "ios-val": ["1.3.9 (117)", "com.myapp.dev"],
+            "alert-title": [title],
+            "alert-meta": ["1.4.0 (118) · 79806e2 · 24.4 MB"],
+            "alert-actions": [later, update],
+        }
+        for name, expected in preview.items():
+            actual = home.preview_text[name]
+            if actual != expected:
+                raise ValueError(f"{rel}: expected .{name} text {expected!r}, found {actual!r}")
         if rel in EXPECTED_CJK_HERO_TITLES:
             expected_h1 = EXPECTED_CJK_HERO_TITLES[rel]
             if home.headings["h1"] != [expected_h1]:
@@ -319,7 +350,7 @@ def check_home_pages():
                 for text in home.headings[tag]:
                     if text.endswith(("。", ".")):
                         raise ValueError(f"{rel}: <{tag}> must not end with punctuation: {text!r}")
-    print(f"Home page headings and prompt-bar markup verified across {len(LOCALES)} languages.")
+    print(f"Home page headings, prompt bar, and iOS preview verified across {len(LOCALES)} languages.")
 
 
 def check_png_assets():
