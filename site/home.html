@@ -34,7 +34,7 @@
           <div class="ios-group-header">$ios_installed_header</div>
           <dl class="ios-rows">
             <div class="ios-row"><dt>$ios_version</dt><dd class="ios-val">1.3.9 (117)</dd></div>
-            <div class="ios-row"><dt>Bundle ID</dt><dd class="ios-val ios-mono">com.myapp.dev</dd></div>
+            <div class="ios-row"><dt>Bundle ID</dt><dd class="ios-val ios-mono">$dev_bundle_id</dd></div>
           </dl>
         </div>
       </div>
@@ -48,6 +48,28 @@
         <div class="alert-actions"><span>$alert_later</span><strong>$alert_update</strong></div>
       </div>
     </figure>
+  </section>
+
+  <section class="handoff" id="project-changes" aria-labelledby="handoff-title">
+    <h2 id="handoff-title">$handoff_title</h2>
+    <ol class="project-changes" role="list">
+      <li>
+        <span class="step-number" aria-hidden="true">1.</span>
+        <h3>$handoff_bundle_title</h3>
+        <p>$handoff_bundle_text</p>
+      </li>
+      <li>
+        <span class="step-number" aria-hidden="true">2.</span>
+        <h3>$handoff_framework_title</h3>
+        <p>$handoff_framework_text</p>
+      </li>
+      <li>
+        <span class="step-number" aria-hidden="true">3.</span>
+        <h3>$handoff_install_title</h3>
+        <p>$handoff_install_text</p>
+      </li>
+    </ol>
+    <p class="audit-note"><strong>$handoff_audit_title</strong><span>$handoff_audit_text</span></p>
   </section>
 
   <div class="overview">

@@ -253,6 +253,8 @@ class HomePage(HTMLParser):
         self.preview_text = {
             name: [] for name in ("ios-nav-title", "ios-val", "alert-title", "alert-meta", "alert-actions")
         }
+        self.main_children = []
+        self.handoff_parts = []
         self._stack = []
         self._heading_buf = None
         self._code_buf = None
@@ -263,16 +265,22 @@ class HomePage(HTMLParser):
         return name in (attrs.get("class") or "").split()
 
     def _in_class(self, name):
-        return any(self._has_class(attrs, name) for _, attrs in self._stack)
+        return any(self._has_class(attrs, name) for _, attrs, _ in self._stack)
 
     def _in_tag(self, tag):
-        return any(name == tag for name, _ in self._stack)
+        return any(name == tag for name, _, _ in self._stack)
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
+        if self._stack and self._stack[-1][0] == "main":
+            self.main_children.append((tag, attributes))
+        handoff_text = None
+        if self._in_class("handoff"):
+            handoff_text = []
+            self.handoff_parts.append((self._stack[-1][0], tag, attributes, handoff_text))
         if tag in ("h1", "h2"):
             self._heading_buf = (tag, [])
-        if self._in_class("prompt-bar"):
+        if self._in_class("hero") and self._in_class("prompt-bar"):
             if self._has_class(attributes, "prompt-text"):
                 self.prompt_text_found = True
                 if self._in_tag("code"):
@@ -280,24 +288,28 @@ class HomePage(HTMLParser):
             elif tag == "code":
                 in_prompt_text = self._in_class("prompt-text")
                 in_agent_link = any(
-                    name == "a" and "data-agent-index" in a for name, a in self._stack
+                    name == "a" and "data-agent-index" in a for name, a, _ in self._stack
                 )
                 if not in_prompt_text:
                     self.prompt_outer_code = True
                 elif in_agent_link:
                     self._code_buf = []
             elif tag == "svg" and any(
-                name == "button" and a.get("data-copy") == "prompt" for name, a in self._stack
+                name == "button" and a.get("data-copy") == "prompt" for name, a, _ in self._stack
             ):
                 self.prompt_icons.update((attributes.get("class") or "").split())
-        self._stack.append((tag, attributes))
+        self._stack.append((tag, attributes, handoff_text))
 
     def handle_data(self, data):
         if self._heading_buf is not None:
             self._heading_buf[1].append(data)
         if self._code_buf is not None:
             self._code_buf.append(data)
-        if data.strip() and self._in_class("phone"):
+        # Keep inline markup's text in the containing heading or paragraph.
+        for _, _, handoff_text in self._stack:
+            if handoff_text is not None:
+                handoff_text.append(data)
+        if data.strip() and self._in_class("hero") and self._in_class("phone"):
             for name, parts in self.preview_text.items():
                 if self._in_class(name):
                     parts.append(data.strip())
@@ -313,6 +325,41 @@ class HomePage(HTMLParser):
             if self._stack[index][0] == tag:
                 del self._stack[index:]
                 break
+
+
+def check_handoff(rel, home):
+    sections = [(tag, attrs.get("class")) for tag, attrs in home.main_children]
+    if sections != [("section", "hero"), ("section", "handoff"), ("div", "overview")]:
+        raise ValueError(f"{rel}: the handoff must sit between the complete hero and technical overview")
+
+    parts = [(parent, tag, attrs, "".join(chunks).strip())
+             for parent, tag, attrs, chunks in home.handoff_parts]
+    structure = [part for part in parts if part[1] in {"h2", "ol", "li", "h3", "p"}]
+    step = [("ol", "li"), ("li", "h3"), ("li", "p")]
+    expected_parts = [("section", "h2"), ("section", "ol"), *(step * 3), ("section", "p")]
+    if [(parent, tag) for parent, tag, _, _ in structure] != expected_parts:
+        raise ValueError(f"{rel}: expected a handoff heading, three numbered changes, and a separate audit note")
+
+    section = home.main_children[1][1]
+    heading_id = structure[0][2].get("id")
+    if section.get("id") != "project-changes" or not heading_id or section.get("aria-labelledby") != heading_id:
+        raise ValueError(f"{rel}: project changes section must be addressable and labelled by its heading")
+
+    if any(not text for _, tag, _, text in structure if tag in {"h2", "h3"}):
+        raise ValueError(f"{rel}: the handoff must have localized headings")
+    descriptions = [text for parent, tag, _, text in structure if (parent, tag) == ("li", "p")]
+    for number, description in enumerate(descriptions, 1):
+        if not description:
+            raise ValueError(f"{rel}: project change {number} requires a nonempty description")
+    numbers = [text for parent, _, attrs, text in parts
+               if parent == "li" and "step-number" in (attrs.get("class") or "").split()]
+    code = [text for _, tag, _, text in parts if tag == "code"]
+    bundle_id = "com.example.app.dev"
+    if numbers != ["1.", "2.", "3."] or code != [bundle_id] or bundle_id not in descriptions[0]:
+        raise ValueError(f"{rel}: expected changes numbered 1–3 and the example .dev Bundle ID")
+    audit_note = structure[-1][3]
+    if "App Store" not in audit_note or "iOSparkle" not in audit_note:
+        raise ValueError(f"{rel}: expected the App Store assurance and the iOSparkle audit in the note")
 
 
 def check_home_pages():
@@ -333,7 +380,7 @@ def check_home_pages():
         nav, title, later, update = EXPECTED_HOME_PREVIEWS[lang]
         preview = {
             "ios-nav-title": [nav],
-            "ios-val": ["1.3.9 (117)", "com.myapp.dev"],
+            "ios-val": ["1.3.9 (117)", "com.example.app.dev"],
             "alert-title": [title],
             "alert-meta": ["1.4.0 (118) · 79806e2 · 24.4 MB"],
             "alert-actions": [later, update],
@@ -350,7 +397,8 @@ def check_home_pages():
                 for text in home.headings[tag]:
                     if text.endswith(("。", ".")):
                         raise ValueError(f"{rel}: <{tag}> must not end with punctuation: {text!r}")
-    print(f"Home page headings, prompt bar, and iOS preview verified across {len(LOCALES)} languages.")
+        check_handoff(rel, home)
+    print(f"Home page headings, prompt bar, iOS preview, and project changes verified across {len(LOCALES)} languages.")
 
 
 def check_png_assets():

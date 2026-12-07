@@ -108,6 +108,15 @@ LOCALES = {
             "alert_notes": "Faster cold launch and offline cache fixes.",
             "alert_later": "Later",
             "alert_update": "Update",
+            "handoff_title": "What will the agent change in your project?",
+            "handoff_bundle_title": "Install dev and production side by side",
+            "handoff_bundle_text": "The dev build gets its own Bundle ID, such as {bundle_id}.",
+            "handoff_framework_title": "The dev build adds the iOSparkle framework",
+            "handoff_framework_text": "Developer Updates appears in the app’s settings.",
+            "handoff_install_title": "Testers install the dev build",
+            "handoff_install_text": "After it’s published, testers install from a webpage once, then update in the app.",
+            "handoff_audit_title": "The App Store build is unaffected.",
+            "handoff_audit_text": "The agent checks the shipping archive to confirm it contains no iOSparkle.",
             "host_title": "Three lines in your Host App.",
             "host_text": "Use an explicit build flag so only development builds check your Channel.",
             "host_link": "Wire it up in SwiftUI or UIKit",
@@ -177,6 +186,15 @@ LOCALES = {
             "alert_notes": "优化冷启动耗时并修复离线缓存问题。",
             "alert_later": "稍后",
             "alert_update": "更新",
+            "handoff_title": "Agent 会怎样改动你的项目？",
+            "handoff_bundle_title": "开发版可与正式版同时安装",
+            "handoff_bundle_text": "开发版使用独立的 Bundle ID，例如 {bundle_id}。",
+            "handoff_framework_title": "开发版接入 iOSparkle 框架",
+            "handoff_framework_text": "设置里多一个「开发版更新」入口。",
+            "handoff_install_title": "测试者安装开发版",
+            "handoff_install_text": "发布后，首次从网页安装，之后在 App 内更新。",
+            "handoff_audit_title": "App Store 版不受影响。",
+            "handoff_audit_text": "Agent 会检查上架包，确认其中不含 iOSparkle。",
             "host_title": "Host App 中只需三行代码",
             "host_text": "用显式编译条件确保只有开发构建会检查你的 Channel。",
             "host_link": "在 SwiftUI 或 UIKit 中接入",
@@ -246,6 +264,15 @@ LOCALES = {
             "alert_notes": "最佳化冷啟動速度並修正離線快取問題。",
             "alert_later": "稍後",
             "alert_update": "更新",
+            "handoff_title": "Agent 會如何修改你的專案？",
+            "handoff_bundle_title": "開發版可與正式版同時安裝",
+            "handoff_bundle_text": "開發版使用獨立的 Bundle ID，例如 {bundle_id}。",
+            "handoff_framework_title": "開發版整合 iOSparkle 框架",
+            "handoff_framework_text": "設定裡會新增「開發版更新」選項。",
+            "handoff_install_title": "測試人員安裝開發版",
+            "handoff_install_text": "發佈後，第一次從網頁安裝，後續直接在 App 內更新。",
+            "handoff_audit_title": "App Store 版不受影響。",
+            "handoff_audit_text": "Agent 會檢查送審的封存檔，確認裡面沒有 iOSparkle。",
             "host_title": "Host App 只需三行程式碼",
             "host_text": "以明確的編譯條件，確保只有開發組建會檢查你的 Channel。",
             "host_link": "在 SwiftUI 或 UIKit 中整合",
@@ -454,6 +481,10 @@ def build_locale(output, code, english_headings):
     home_root = "../" * locale["prefix"].count("/") or "./"
     home["prompt"] = home["prompt"].format(root=home_root)
     home = {key: value if key == "prompt" else escape(value) for key, value in home.items()}
+    home["dev_bundle_id"] = "com.example.app.dev"
+    home["handoff_bundle_text"] = home["handoff_bundle_text"].format(
+        bundle_id=f"<code>{home['dev_bundle_id']}</code>"
+    )
     for key, (slug, anchor) in HOME_ANCHORS.items():
         position = english_headings[slug].index(anchor)
         if len(headings[slug]) != len(english_headings[slug]):
