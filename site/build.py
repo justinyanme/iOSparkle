@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build the iOSparkle site from the canonical Markdown with Python's stdlib."""
 
+import os
 import posixpath
 import shutil
 import sys
@@ -17,6 +18,7 @@ from markdown import Markdown
 SITE = Path(__file__).resolve().parent
 REPO = SITE.parent
 PUBLIC = SITE / "public"
+SITE_ORIGIN = os.environ.get("SITE_ORIGIN", "https://iosparkle.justinyan.app").rstrip("/")
 PAGE = Template((SITE / "page.html").read_text(encoding="utf-8"))
 HOME = Template((SITE / "home.html").read_text(encoding="utf-8"))
 OVERVIEW = (
@@ -62,6 +64,9 @@ HOME_ANCHORS = {"wire_anchor": ("quickstart", "3-wire-it-up"),
 LOCALES = {
     "en": {
         "lang": "en",
+        "og_locale": "en_US",
+        "og_image": "assets/og-en.png",
+        "og_alt": "iOSparkle — Self-updates for iOS dev builds.",
         "prefix": "",
         "source": "docs",
         "short": "EN",
@@ -116,6 +121,9 @@ LOCALES = {
     },
     "zh-hans": {
         "lang": "zh-Hans",
+        "og_locale": "zh_CN",
+        "og_image": "assets/og-zh-hans.png",
+        "og_alt": "iOSparkle — iOS 开发 App 内自更新",
         "prefix": "zh-hans/",
         "source": "docs/zh-Hans",
         "short": "简",
@@ -178,6 +186,9 @@ LOCALES = {
     },
     "zh-hant": {
         "lang": "zh-Hant",
+        "og_locale": "zh_TW",
+        "og_image": "assets/og-zh-hant.png",
+        "og_alt": "iOSparkle — iOS 開發 App 內自動更新",
         "prefix": "zh-hant/",
         "source": "docs/zh-Hant",
         "short": "繁",
@@ -274,7 +285,7 @@ def write_page(output, locale_code, page, title, description, main, docs=False):
     depth = (locale["prefix"] + page).count("/")
     site_root = "../" * depth or "./"
     locale_root = "../" * page.count("/") or "./"
-    options, alternates = [], []
+    options, alternates, og_alternates = [], [], []
     for code, other in LOCALES.items():
         href = f"{site_root}{other['prefix']}{page}" or "./"
         current = ' aria-current="true"' if code == locale_code else ""
@@ -285,15 +296,28 @@ def write_page(output, locale_code, page, title, description, main, docs=False):
         alternates.append(f'  <link rel="alternate" hreflang="{other["lang"]}" href="{href}">')
         if code == "en":
             alternates.append(f'  <link rel="alternate" hreflang="x-default" href="{href}">')
+        if code != locale_code:
+            og_alternates.append(
+                f'  <meta property="og:locale:alternate" content="{escape(other["og_locale"], quote=True)}">'
+            )
+    canonical_url = f"{SITE_ORIGIN}/{locale['prefix']}{page}"
+    og_type = "article" if (docs and page != "docs/") else "website"
+    og_image_url = f"{SITE_ORIGIN}/{locale['og_image']}"
     path = output / locale["prefix"] / page / "index.html"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(PAGE.substitute(
         lang=locale["lang"],
-        title=escape(title),
-        description=escape(description),
+        title=escape(title, quote=True),
+        description=escape(description, quote=True),
         site_root=site_root,
         locale_root=locale_root,
+        canonical_url=escape(canonical_url, quote=True),
         alternates="\n".join(alternates),
+        og_type=escape(og_type, quote=True),
+        og_locale=escape(locale["og_locale"], quote=True),
+        og_alternates="\n".join(og_alternates),
+        og_image_url=escape(og_image_url, quote=True),
+        og_image_alt=escape(locale["og_alt"], quote=True),
         nav_label=escape(locale["nav_label"]),
         nav_docs=escape(locale["nav_docs"]),
         docs_current=' aria-current="true"' if docs else "",
@@ -455,6 +479,33 @@ def build(output):
 
     (output / "llms.txt").write_text("\n".join(index) + "\n", encoding="utf-8")
     (output / "llms-full.txt").write_text("\n\n".join(corpus), encoding="utf-8")
+    (output / "robots.txt").write_text(
+        f"User-agent: *\nAllow: /\n\nSitemap: {SITE_ORIGIN}/sitemap.xml\n",
+        encoding="utf-8",
+    )
+    pages = ("", "docs/", *(f"docs/{slug}/" for slug in CHAPTERS))
+    sitemap_lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"',
+        '        xmlns:xhtml="http://www.w3.org/1999/xhtml">',
+    ]
+    for locale in LOCALES.values():
+        for page in pages:
+            loc = escape(f"{SITE_ORIGIN}/{locale['prefix']}{page}", quote=True)
+            sitemap_lines.append("  <url>")
+            sitemap_lines.append(f"    <loc>{loc}</loc>")
+            for code, other in LOCALES.items():
+                href = escape(f"{SITE_ORIGIN}/{other['prefix']}{page}", quote=True)
+                sitemap_lines.append(
+                    f'    <xhtml:link rel="alternate" hreflang="{escape(other["lang"], quote=True)}" href="{href}"/>'
+                )
+                if code == "en":
+                    sitemap_lines.append(
+                        f'    <xhtml:link rel="alternate" hreflang="x-default" href="{href}"/>'
+                    )
+            sitemap_lines.append("  </url>")
+    sitemap_lines.append("</urlset>")
+    (output / "sitemap.xml").write_text("\n".join(sitemap_lines) + "\n", encoding="utf-8")
 
 
 def main():
