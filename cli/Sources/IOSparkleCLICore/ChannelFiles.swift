@@ -146,6 +146,16 @@ enum InstallPage {
           </div>
           \(notes)
         </main>
+        <script>
+        document.querySelectorAll('time[datetime]').forEach(function (el) {
+          var d = new Date(el.getAttribute('datetime'));
+          if (Number.isNaN(d.getTime())) return;
+          var p = function (n) { return String(n).padStart(2, '0'); };
+          el.title = el.textContent;
+          el.textContent = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) +
+            ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+        });
+        </script>
         </html>
 
         """
